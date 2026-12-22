@@ -114,6 +114,8 @@ test("完整流程", async ({ page, request, browser }) => {
   await page.getByText("新增備用驗證器").click(); await page.getByLabel("目前的驗證碼").fill(await fresh(secret)); await page.getByRole("button", { name: "下一步" }).click(); await expect(page.locator("details code")).toBeVisible(); const spare = (await page.locator("details code").innerText()).trim(); await check(page, "21-backup");
   await page.getByLabel("新驗證器的 6 個數字").fill(await fresh(spare)); await page.getByRole("button", { name: "完成設定" }).click(); await expect(page.getByText("已經有 2 個驗證器")).toBeVisible();
 
+  // 很多請求同時進來：Cloudflare 不能跨請求共用資料庫連線，共用就會壞
+  for (let i = 0; i < 3; i++) { const all = await Promise.all(Array.from({ length: 16 }, (_, n) => page.request.get(n % 2 ? "/accounts" : "/", { timeout: 20_000 }).then(async (r) => `${r.status()} ${/淨資產|全部帳戶/.test(await r.text())}`, (e) => String(e).slice(0, 80)))); expect(all.filter((x) => x !== "200 true"), "同時請求").toEqual([]); }
   // 注意力計時、匯出、另一台裝置、刪除
   await page.mouse.click(5, 5); await page.waitForTimeout(2500); await page.goto("/"); await expect.poll(async () => (await db.query("select count(*)::int n from app.attention where user_id=$1", [uid])).rows[0].n).toBeGreaterThan(0);
   await page.goto("/settings"); await page.locator('form[action="/api/export"] input').fill(await fresh(secret)); const dl = page.waitForEvent("download", { timeout: 30_000 }); await page.getByRole("button", { name: "下載" }).click(); expect((await dl).suggestedFilename()).toMatch(/^assets-.*json$/); const file = JSON.parse(readFileSync((await (await dl).path())!, "utf8")); expect(file.complete).toBe(true); expect(file.accounts.length).toBeGreaterThan(18);
