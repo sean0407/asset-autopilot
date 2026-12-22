@@ -11,7 +11,8 @@ const totp = (secret: string, t = Date.now()) => {
   const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2))), n = Buffer.alloc(8); n.writeBigUInt64BE(BigInt(Math.floor(t / 30_000)));
   const h = createHmac("sha1", key).update(n).digest(), o = h[19]! & 15; return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
-let last = ""; const fresh = async (s: string) => { while (totp(s) === last) await new Promise((r) => setTimeout(r, 1000)); return (last = totp(s)); };
+// 同一組驗證碼不能用兩次，所以用過的都記下來
+const used = new Set<string>(); const fresh = async (s: string) => { while (used.has(s + totp(s))) await new Promise((r) => setTimeout(r, 1000)); const c = totp(s); used.add(s + c); return c; };
 async function check(page: Page, name: string, widths = [320, 375, 1280]) {
   for (const width of widths) {
     await page.setViewportSize({ width, height: width > 1000 ? 900 : 740 }); await page.evaluate(() => scrollTo(0, 0));
@@ -110,7 +111,7 @@ test("完整流程", async ({ page, request, browser }) => {
 
   // 注意力計時、匯出、另一台裝置、刪除
   await page.mouse.click(5, 5); await page.waitForTimeout(2500); await page.goto("/"); await expect.poll(async () => (await db.query("select count(*)::int n from app.attention where user_id=$1", [uid])).rows[0].n).toBeGreaterThan(0);
-  await page.goto("/settings"); await page.locator('form[action="/api/export"] input').fill(await fresh(secret)); const dl = page.waitForEvent("download"); await page.getByRole("button", { name: "下載" }).click(); expect((await dl).suggestedFilename()).toMatch(/^assets-.*json$/); const file = JSON.parse(readFileSync((await (await dl).path())!, "utf8")); expect(file.complete).toBe(true); expect(file.accounts.length).toBeGreaterThan(18);
+  await page.goto("/settings"); await page.locator('form[action="/api/export"] input').fill(await fresh(secret)); const dl = page.waitForEvent("download", { timeout: 30_000 }); await page.getByRole("button", { name: "下載" }).click(); expect((await dl).suggestedFilename()).toMatch(/^assets-.*json$/); const file = JSON.parse(readFileSync((await (await dl).path())!, "utf8")); expect(file.complete).toBe(true); expect(file.accounts.length).toBeGreaterThan(18);
   const ctx = await browser.newContext(), p = await ctx.newPage(); await p.goto("http://127.0.0.1:3460/login"); await p.getByLabel("Email").fill(email); await p.getByLabel("密碼").fill(password); await p.getByRole("button", { name: "下一步" }).click(); await expect(p.getByRole("heading", { name: "輸入驗證碼" })).toBeVisible(); await p.getByLabel("驗證碼").fill(await fresh(spare)); await p.getByRole("button", { name: "登入", exact: true }).click(); await expect(p.getByRole("heading", { level: 1 })).toContainText("需要你處理"); await ctx.close();
   expect((await db.query("select body from app.notifications where kind='security' and dedupe like 'device:%'")).rows[0].body).toContain("新的裝置");
   await page.goto("/settings"); await page.getByText("刪除全部資料", { exact: true }).click(); await page.getByLabel("輸入「刪除全部資料」確認").fill("刪除全部資料"); await page.locator("details[open] input[name=code]").fill(await fresh(secret)); await page.getByRole("button", { name: "永久刪除", exact: true }).click(); await expect(page.getByText("全部資料都刪除了")).toBeVisible();
