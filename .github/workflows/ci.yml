@@ -53,6 +53,8 @@ jobs:
         run: python3 bridge/test_sinopac.py
       - name: 建置
         run: npm run build:cloudflare
+      # 沒有中文字型的話，截圖全是方框，看不出版面問題
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
       - name: 完整流程（在 Cloudflare 的執行環境）
         run: |
           printf 'DATABASE_URL=%s\nDATA_KEYS=%s\nINDEX_KEY=%s\nCRON_SECRET=%s\nINSECURE_LOCAL=1\nSIGNUP=invite\nSHOW_COSTS=1\n' "$DATABASE_URL" "$DATA_KEYS" "$INDEX_KEY" "$CRON_SECRET" > .dev.vars
