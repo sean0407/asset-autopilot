@@ -5,11 +5,12 @@ import { redirect } from "next/navigation";
 import type { State } from "@/components/form";
 import { ConnectorError } from "@/lib/connectors/types";
 import { BANKS, type BankId } from "@/lib/parsers/types";
+import { MAX_ACCOUNTS } from "@/lib/schedule";
 import { parseAmount } from "@/lib/domain/money";
-import { clientIp, currentOwner, currentSession, elevate, endSession, LOCKED, newFactor, passwordLogin, passwordProblem, recordDevice, requireOwner, signUp, verifyCode } from "@/lib/server/auth";
+import { changePassword, clientIp, currentOwner, currentSession, elevate, endSession, LOCKED, newFactor, passwordLogin, passwordProblem, recordDevice, requireOwner, signUp, verifyCode } from "@/lib/server/auth";
 import { updateRates } from "@/lib/server/daily";
 import { fingerprint, sha256 } from "@/lib/server/crypto";
-import { asUser, enrollAllowed, enrollBegin, enrollDone, limited, ownerReady } from "@/lib/server/db";
+import { asUser, enrollAllowed, enrollBegin, enrollDone, limited, ownerIds, ownerReady } from "@/lib/server/db";
 import { deleteAccount, eraseAll } from "@/lib/server/export";
 import { importText } from "@/lib/server/inbound";
 import { answer, undoAnswer } from "@/lib/server/ledger";
@@ -35,6 +36,7 @@ export async function register(_: State, f: FormData): Promise<State> {
   const email = str(f, "email").trim().toLowerCase(), password = str(f, "password"), problem = passwordProblem(password);
   if (!/^[^\s@]{1,64}@[^\s@]{1,180}\.[^\s@]{2,}$/.test(email)) return { message: "Email 格式不對" }; if (problem) return { message: problem };
   if (str(f, "agree") !== "1") return { message: "請先閱讀並同意條款與隱私說明" };
+  if ((await ownerIds()).length >= MAX_ACCOUNTS) return { message: "目前名額已滿" }; // 每日排程一次最多照顧這麼多人
   const ok = await limited(`signup:${fingerprint("login", await clientIp())}`, 10, async () => (await signUp(email, password, codeHash(str(f, "invite").slice(0, 100)))) || false);
   if (!ok) return { message: ok === null ? LOCKED : "邀請碼無效，或這個 Email 不能使用" };
   await passwordLogin(email, password); redirect("/login");
@@ -58,6 +60,13 @@ export async function verifyLogin(_: State, f: FormData): Promise<State> {
 export async function signOut(f: FormData) {
   const all = !!str(f, "all"); if (all) await requireOwner(); // 只知道密碼的人不能把你踢下線
   await endSession(all); redirect("/login");
+}
+export async function updatePassword(_: State, f: FormData): Promise<State> {
+  const who = await requireOwner(), next = str(f, "next"), problem = passwordProblem(next); if (problem) return { message: problem };
+  const c = await verifyCode(who.userId, str(f, "code")); if (!c.ok) return { message: c.message };
+  const ok = await limited(`chpw:${who.userId}`, 5, () => changePassword(who, str(f, "old"), next)); if (!ok) return { message: ok === null ? LOCKED : "目前的密碼不對" };
+  await asUser(who, async (tx) => { await queueNotice(tx, who.userId, "security", `password:${Date.now()}`, "密碼改好了，其他裝置都已登出。\n如果不是你改的，請馬上聯絡管理者重設。"); await audit(tx, who.userId, "login.password_changed", "self"); });
+  after(() => flush(who)); revalidatePath("/settings"); return { ok: true, message: "密碼改好了，其他裝置都已登出。" };
 }
 /** 備用驗證器：手機掉了還進得來 */
 export async function startBackup(code: string): Promise<{ qr: string; secret: string; id: string } | { error: string }> {

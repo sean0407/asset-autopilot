@@ -34,7 +34,7 @@ export function lineDeliver(fetcher: typeof fetch = fetch): Deliver {
 export async function flush(who: Identity, deliver: Deliver | null = lineReady(who.userId) ? lineDeliver() : null) {
   if (!deliver) return { sent: 0, waiting: true };
   let sent = 0;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 5; i++) {
     const more = await asUser(who, async (tx) => {
       const n = (await tx.query("select * from app.notifications where status='queued' and attempts < 5 order by created_at limit 1 for update skip locked")).rows[0]; if (!n) return false;
       // 太舊的不補寄，避免接上 LINE 時一次湧出

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { admin, dropUser, makeUser } from "./setup-db";
@@ -22,6 +22,11 @@ describe("每日排程", () => {
   it("沒有密語進不去", async () => {
     const { GET } = await import("@/app/api/cron/daily/route"), get = (a?: string) => GET(new Request("http://x", { headers: a ? { authorization: a } : {} }));
     vi.stubEnv("CRON_SECRET", ""); expect((await get("Bearer ")).status).toBe(401); vi.stubEnv("CRON_SECRET", "s".repeat(40)); expect((await get()).status).toBe(401); expect((await get("Bearer " + "x".repeat(40))).status).toBe(401);
+  });
+  it("名單與單人執行：只處理指定的人，編號亂填會拒絕", async () => {
+    const { GET } = await import("@/app/api/cron/daily/route"), s = "s".repeat(40), get = (q: string) => GET(new Request(`http://x/?${q}`, { headers: { authorization: `Bearer ${s}` } })); vi.stubEnv("CRON_SECRET", s);
+    expect((await (await get("list=1")).json()).users).toContain(who.userId); expect((await get("user=1")).status).toBe(400); vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    expect((await (await get(`user=${who.userId}`)).json()).out).toHaveLength(1); expect((await (await get(`user=${randomUUID()}`)).json()).out).toHaveLength(0);
   });
   it("一個來源壞掉不影響其他來源，紀錄不含金額、帳號與金鑰", async () => {
     const log: string[] = []; for (const m of ["log", "warn", "error", "info"] as const) vi.spyOn(console, m).mockImplementation((...a) => { log.push(a.map((x) => x instanceof Error ? x.stack : JSON.stringify(x)).join(" ")); });

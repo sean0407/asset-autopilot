@@ -40,6 +40,10 @@ export async function passwordLogin(email: string, password: string): Promise<st
 }
 export const elevate = (s: Session) => issue(s.userId, true, s);
 export const signUp = async (email: string, password: string, inviteHash: string) => (await query("select login.sign_up($1,$2,$3) ok", [email, passwordSecret(password), inviteHash])).rows[0].ok === true;
+export async function changePassword(who: Identity, old: string, next: string): Promise<boolean> {
+  const s = await currentSession(); if (!s || s.userId !== who.userId) return false;
+  return (await query("select login.change_password($1,$2,$3,$4) ok", [who.userId, passwordSecret(old), passwordSecret(next), s.id])).rows[0].ok === true;
+}
 export async function endSession(all: boolean) {
   const s = await currentSession(); if (s) await query(all ? "delete from login.sessions where user_id=$1" : "delete from login.sessions where id=$1", [all ? s.userId : s.id]);
   (await cookies()).delete({ name: COOKIE, ...cookieOptions });

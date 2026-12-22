@@ -322,6 +322,16 @@ begin
   return true;
 end $$;
 -- 刪除帳號：資料、驗證器與登入一起消失
+-- 本人改密碼：要知道舊密碼。改完把其他登入都踢掉
+create function login.change_password(who uuid, old_secret text, new_secret text, keep_session uuid) returns boolean language plpgsql security definer set search_path = '' as $$
+declare h text;
+begin
+  select password_hash into h from login.users where id = who for update;
+  if h is null or login.crypt(old_secret, h) <> h then return false; end if;
+  update login.users set password_hash = login.crypt(new_secret, login.gen_salt('bf', 11)) where id = who;
+  delete from login.sessions where user_id = who and id <> keep_session;
+  return true;
+end $$;
 create function app.delete_account() returns void language plpgsql security definer set search_path = '' as $$
 declare me uuid := app.uid();
 begin
@@ -335,6 +345,6 @@ $$ select user_id from app.sources where connector = 'email' and status in ('act
 create policy definer_inbox on app.sources for select to current_user using (connector = 'email');
 revoke all on function app.inbox_owner(text[]) from public;
 grant execute on function app.inbox_owner(text[]) to app_server;
-revoke all on function login.check_password(text, text), login.sign_up(text, text, text), app.delete_account() from public;
-grant execute on function login.check_password(text, text), login.sign_up(text, text, text) to app_server;
+revoke all on function login.check_password(text, text), login.sign_up(text, text, text), login.change_password(uuid, text, text, uuid), app.delete_account() from public;
+grant execute on function login.check_password(text, text), login.sign_up(text, text, text), login.change_password(uuid, text, text, uuid) to app_server;
 grant execute on function app.delete_account() to app_member;
