@@ -28,7 +28,7 @@ export async function runDaily(ctx: Context = realContext, only?: string): Promi
     await step("settle", () => asUser(who, (tx) => settle(tx, userId, ctx.now())));
     await step("freshness", () => asUser(who, (tx) => checkFreshness(tx, userId, ctx.now())));
     await step("notices", () => asUser(who, (tx) => queueRoutine(tx, userId, ctx.now())));
-    await step("flush", () => flush(who));
+    await step("flush", async () => { if ((await flush(who)).failed) throw new Error("LINE 沒送出"); });
     out.push({ user: i + 1, synced, failed, problems }); // 不輸出帳號或金額
   }
   return out;

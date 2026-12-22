@@ -1,4 +1,5 @@
 import "server-only";
+import { MAX_ACCOUNTS } from "@/lib/schedule";
 import { randomBytes } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -39,7 +40,7 @@ export async function passwordLogin(email: string, password: string): Promise<st
   await query("delete from login.sessions where expires_at < now()"); await issue(id, false); return id;
 }
 export const elevate = (s: Session) => issue(s.userId, true, s);
-export const signUp = async (email: string, password: string, inviteHash: string) => (await query("select login.sign_up($1,$2,$3) ok", [email, passwordSecret(password), inviteHash])).rows[0].ok === true;
+export const signUp = async (email: string, password: string, inviteHash: string) => (await query("select login.sign_up($1,$2,$3,$4) ok", [email, passwordSecret(password), inviteHash, MAX_ACCOUNTS])).rows[0].ok === true;
 export async function changePassword(who: Identity, old: string, next: string): Promise<boolean> {
   const s = await currentSession(); if (!s || s.userId !== who.userId) return false;
   return (await query("select login.change_password($1,$2,$3,$4) ok", [who.userId, passwordSecret(old), passwordSecret(next), s.id])).rows[0].ok === true;
@@ -68,7 +69,7 @@ export type Checked = { ok: true } | { ok: false; message: string };
  */
 export async function verifyCode(userId: string, input: string, only?: string, stage: "login" | "action" = "action"): Promise<Checked> {
   const code = input.replace(/\s/g, ""); if (!/^\d{6}$/.test(code)) return { ok: false, message: "驗證碼是 6 個數字" };
-  const r = await limited(`code:${stage}:${userId}`, 5, async () => {
+  const key = `code:${stage}:${userId}`, r = await limited(key, 5, async () => {
     const rows = (await query(`select id, secret_enc from login.factors where user_id=$1 and ${only ? "id=$2 and verified_at is null" : "verified_at is not null and $2::uuid is null"}`, [userId, only ?? null])).rows;
     for (const f of rows) {
       const step = matchStep(open(f.secret_enc, factorContext(userId)), code, Date.now()); if (step === null) continue;
@@ -77,7 +78,7 @@ export async function verifyCode(userId: string, input: string, only?: string, s
     }
     return false;
   });
-  if (r === null && stage === "login" && !only) await asUser({ userId, assurance: "system" }, (tx) => queueNotice(tx, userId, "security", `locked:${new Date().toISOString().slice(0, 10)}`, "有人輸入了正確的密碼，但驗證碼連錯很多次。\n如果不是你，請馬上改密碼。"));
+  if (!r && stage === "login" && !only && (await query("select app.attempt_locked($1) l", [key])).rows[0].l) await asUser({ userId, assurance: "system" }, (tx) => queueNotice(tx, userId, "security", `locked:${new Date().toISOString().slice(0, 10)}`, "有人輸入了正確的密碼，但驗證碼連錯很多次。\n如果不是你，請馬上改密碼。"));
   return r ? { ok: true } : { ok: false, message: r === null ? LOCKED : "驗證碼不對或已過期，請輸入新的一組" };
 }
 /** 來源位址。Cloudflare 會覆寫這個標頭，使用者自己填的不算數 */

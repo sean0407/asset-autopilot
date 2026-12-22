@@ -35,6 +35,15 @@ create table login.factors (
   secret_enc text not null, verified_at timestamptz, last_step bigint not null default 0, created_at timestamptz not null default now()
 );
 create index on login.factors (user_id);
+-- 每人最多三個綁好的驗證器。先鎖住帳號再數，兩個分頁同時綁也不會超過
+create function login.factor_limit() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from login.users where id = new.user_id for no key update;
+  if (select count(*) from login.factors where user_id = new.user_id and verified_at is not null) >= 3 then return null; end if;
+  return new;
+end $$;
+revoke all on function login.factor_limit() from public;
+create trigger factor_limit before update on login.factors for each row when (old.verified_at is null and new.verified_at is not null) execute function login.factor_limit();
 create table login.invites (code_hash text primary key, expires_at timestamptz not null, used_by uuid references login.users(id) on delete set null, used_at timestamptz);
 grant select, insert, update, delete on login.sessions, login.factors to app_server;
 grant usage on schema app to app_member;
@@ -260,6 +269,9 @@ begin
   returning * into r;
   return r.locked_until is null;
 end $$;
+-- 驗證失敗後呼叫：第 max_fails 次失敗就鎖，不等下一次
+create function app.attempt_fail(k text, max_fails int) returns void language sql security definer set search_path = '' as
+$$ update gate.attempts set locked_until = now() + interval '15 minutes' where key = k and fails >= max_fails and (locked_until is null or locked_until <= now()) $$;
 create function app.attempt_ok(k text) returns void language sql security definer set search_path = '' as $$ delete from gate.attempts where key = k $$;
 -- 啟用碼：建立帳號的人才有，知道密碼的人搶不走第一次綁定
 create function app.enroll_allowed(u uuid, h text) returns boolean language sql stable security definer set search_path = '' as
@@ -285,8 +297,8 @@ begin
   update app.owners set enroll_hash = null, enroll_expires_at = null where user_id = u;
   return true;
 end $$;
-revoke all on function app.attempt_locked(text), app.attempt_begin(text, int), app.attempt_ok(text), app.enroll_allowed(uuid, text), app.owner_ready(uuid), app.enroll_begin(uuid, text), app.enroll_done(uuid, text, uuid, uuid) from public;
-grant execute on function app.attempt_locked(text), app.attempt_begin(text, int), app.attempt_ok(text), app.enroll_allowed(uuid, text), app.owner_ready(uuid), app.enroll_begin(uuid, text), app.enroll_done(uuid, text, uuid, uuid) to app_server;
+revoke all on function app.attempt_locked(text), app.attempt_begin(text, int), app.attempt_fail(text, int), app.attempt_ok(text), app.enroll_allowed(uuid, text), app.owner_ready(uuid), app.enroll_begin(uuid, text), app.enroll_done(uuid, text, uuid, uuid) from public;
+grant execute on function app.attempt_locked(text), app.attempt_begin(text, int), app.attempt_fail(text, int), app.attempt_ok(text), app.enroll_allowed(uuid, text), app.owner_ready(uuid), app.enroll_begin(uuid, text), app.enroll_done(uuid, text, uuid, uuid) to app_server;
 
 -- 完整刪除：清掉本人全部資料，保留登入帳號
 create function app.erase_everything() returns void language plpgsql security definer set search_path = '' as $$
@@ -312,11 +324,14 @@ begin
   return null;
 end $$;
 -- 只有邀請碼能註冊，用過就失效；同一組碼接著用來綁定第一個驗證器
-create function login.sign_up(mail text, secret text, invite text) returns boolean language plpgsql security definer set search_path = '' as $$
+create function login.sign_up(mail text, secret text, invite text, max_accounts int) returns boolean language plpgsql security definer set search_path = '' as $$
 declare id uuid;
 begin
   perform 1 from login.invites where code_hash = invite and used_at is null and expires_at > now() for update;
   if not found then return false; end if;
+  -- 名額：同時註冊的人排隊檢查，才不會一起擠進最後一個位子
+  perform pg_advisory_xact_lock(hashtextextended('sign_up', 2));
+  if (select count(*) from app.owners) >= coalesce(max_accounts, 0) then return false; end if;
   insert into login.users(email, password_hash) values (mail, login.crypt(secret, login.gen_salt('bf', 11))) on conflict (email) do nothing returning users.id into id;
   if id is null then return false; end if;
   insert into app.owners(user_id, enroll_hash, enroll_expires_at) values (id, invite, now() + interval '24 hours');
@@ -329,7 +344,7 @@ create function login.change_password(who uuid, old_secret text, new_secret text
 declare h text;
 begin
   select password_hash into h from login.users where id = who for update;
-  if h is null or login.crypt(old_secret, h) <> h then return false; end if;
+  if old_secret is null or new_secret is null or h is null or login.crypt(old_secret, h) is distinct from h then return false; end if;
   update login.users set password_hash = login.crypt(new_secret, login.gen_salt('bf', 11)) where id = who;
   delete from login.sessions where user_id = who and id <> keep_session;
   return true;
@@ -347,6 +362,6 @@ $$ select user_id from app.sources where connector = 'email' and status in ('act
 create policy definer_inbox on app.sources for select to current_user using (connector = 'email');
 revoke all on function app.inbox_owner(text[]) from public;
 grant execute on function app.inbox_owner(text[]) to app_server;
-revoke all on function login.check_password(text, text), login.sign_up(text, text, text), login.change_password(uuid, text, text, uuid), app.delete_account() from public;
-grant execute on function login.check_password(text, text), login.sign_up(text, text, text), login.change_password(uuid, text, text, uuid) to app_server;
+revoke all on function login.check_password(text, text), login.sign_up(text, text, text, int), login.change_password(uuid, text, text, uuid), app.delete_account() from public;
+grant execute on function login.check_password(text, text), login.sign_up(text, text, text, int), login.change_password(uuid, text, text, uuid) to app_server;
 grant execute on function app.delete_account() to app_member;

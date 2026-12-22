@@ -32,8 +32,8 @@ export function lineDeliver(fetcher: typeof fetch = fetch): Deliver {
 }
 /** 沒設定 LINE 時全部留在佇列，不改用其他管道 */
 export async function flush(who: Identity, deliver: Deliver | null = lineReady(who.userId) ? lineDeliver() : null) {
-  if (!deliver) return { sent: 0, waiting: true };
-  let sent = 0;
+  if (!deliver) return { sent: 0, failed: 0, waiting: true };
+  let sent = 0, failed = 0;
   for (let i = 0; i < 5; i++) {
     const more = await asUser(who, async (tx) => {
       const n = (await tx.query("select * from app.notifications where status='queued' and attempts < 5 order by created_at limit 1 for update skip locked")).rows[0]; if (!n) return false;
@@ -41,10 +41,10 @@ export async function flush(who: Identity, deliver: Deliver | null = lineReady(w
       if (Date.now() - +n.created_at > 3 * 86_400_000) { await tx.query("update app.notifications set status='failed', last_error='過期未送' where id=$1", [n.id]); return true; }
       const r = await deliver(n.body, n.id);
       await tx.query("update app.notifications set status=$2, attempts=attempts+1, last_error=$3, sent_at=case when $2='sent' then now() end where id=$1", [n.id, r.ok ? "sent" : r.retry && n.attempts < 4 ? "queued" : "failed", r.error ?? null]);
-      if (r.ok) sent++;
+      if (r.ok) sent++; else failed++;
       return r.ok || !r.retry;
     });
     if (!more) break;
   }
-  return { sent, waiting: false };
+  return { sent, failed, waiting: false };
 }

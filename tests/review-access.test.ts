@@ -43,6 +43,7 @@ it("換 IPv6 位址不能重算密碼次數", async () => {
 it("登入時亂試驗證碼只鎖登入、會通知本人，不影響已登入的操作", async () => {
   const { verifyCode, newFactor, LOCKED } = await import("@/lib/server/auth"), f = await newFactor(who.userId), at = Math.floor(Date.now() / 30_000); await admin.query("update login.factors set verified_at=now() where id=$1", [f.id]);
   const good = codeAt(f.secret, at), wrong = good === "000000" ? "000001" : "000000"; for (let i = 0; i < 5; i++) expect((await verifyCode(who.userId, wrong, undefined, "login")).ok).toBe(false);
+  expect((await admin.query("select 1 from app.notifications where user_id=$1 and dedupe like 'locked:%'", [who.userId])).rowCount).toBe(1);
   expect(await verifyCode(who.userId, good, undefined, "login")).toEqual({ ok: false, message: LOCKED }); expect((await admin.query("select 1 from app.notifications where user_id=$1 and dedupe like 'locked:%'", [who.userId])).rowCount).toBe(1);
   expect((await verifyCode(who.userId, codeAt(f.secret, at + 1))).ok).toBe(true); expect((await verifyCode(who.userId, codeAt(f.secret, at + 1), f.id)).ok).toBe(false);
 });
@@ -57,12 +58,27 @@ describe("資料庫的登入權限", () => {
   it("網站的角色讀不到密碼雜湊、邀請碼與資產", async () => { for (const t of ["login.users", "login.invites", "app.accounts", "app.owners", "gate.attempts"]) await expect(pool.query(`select * from ${t}`), t).rejects.toThrow(/permission denied/); });
   it("邀請碼只能用一次、會過期；密碼對了才登得進去", async () => {
     const mail = `${randomUUID()}@test.invalid`, code = randomUUID(), old = randomUUID(); await admin.query("insert into login.invites(code_hash,expires_at) values ($1,now()+interval '1 day'),($2,now()-interval '1 day')", [code, old]);
-    const up = async (m: string, c: string) => (await pool.query("select login.sign_up($1,'secret-1',$2) ok", [m, c])).rows[0].ok, check = async (m: string, p: string) => (await pool.query("select login.check_password($1,$2) id", [m, p])).rows[0].id;
+    const up = async (m: string, c: string) => (await pool.query("select login.sign_up($1,'secret-1',$2,100000) ok", [m, c])).rows[0].ok, check = async (m: string, p: string) => (await pool.query("select login.check_password($1,$2) id", [m, p])).rows[0].id;
     expect(await up(mail, old)).toBe(false); expect(await up(mail, "nope")).toBe(false); expect(await up(mail, code)).toBe(true); expect(await up(`x${mail}`, code)).toBe(false);
     const id = await check(mail, "secret-1"); users.push(id); expect(id).toBeTruthy(); expect(await check(mail, "secret-2")).toBeNull(); expect(await check("nobody@test.invalid", "secret-1")).toBeNull(); expect(await ownerReady(id)).toBe(false);
     // Email 已經有人用：不會改掉原本的密碼，邀請碼也還在
-    const again = randomUUID(); await admin.query("insert into login.invites(code_hash,expires_at) values ($1,now()+interval '1 day')", [again]); expect((await pool.query("select login.sign_up($1,'evil',$2) ok", [mail, again])).rows[0].ok).toBe(false); expect(await check(mail, "evil")).toBeNull(); expect((await admin.query("select used_at from login.invites where code_hash=$1", [again])).rows[0].used_at).toBeNull();
+    const again = randomUUID(); await admin.query("insert into login.invites(code_hash,expires_at) values ($1,now()+interval '1 day')", [again]); expect((await pool.query("select login.sign_up($1,'evil',$2,100000) ok", [mail, again])).rows[0].ok).toBe(false); expect(await check(mail, "evil")).toBeNull(); expect((await admin.query("select used_at from login.invites where code_hash=$1", [again])).rows[0].used_at).toBeNull();
     await admin.query("delete from login.invites where code_hash = any($1)", [[code, old, again]]);
+  });
+  it("只剩一個名額時，兩個人同時註冊只有一個成功", async () => {
+    const codes = [randomUUID(), randomUUID()], mails = codes.map((c) => `${c}@test.invalid`), two = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+    await admin.query("insert into login.invites(code_hash,expires_at) select unnest($1::text[]), now()+interval '1 day'", [codes]); const max = (await admin.query("select count(*)::int n from app.owners")).rows[0].n + 1;
+    const ok = await Promise.all(codes.map(async (c, i) => (await two.query("select login.sign_up($1,'s',$2,$3) ok", [mails[i], c, max])).rows[0].ok)); await two.end();
+    users.push(...(await admin.query("select id from login.users where email = any($1)", [mails])).rows.map((x) => x.id)); expect(ok.filter(Boolean)).toHaveLength(1); await admin.query("delete from login.invites where code_hash = any($1)", [codes]);
+  });
+  it("驗證器最多三個，同時綁也一樣", async () => {
+    const id = async (v: string) => (await admin.query(`insert into login.factors(user_id,secret_enc,verified_at) values ($1,'x',${v}) returning id`, [who.userId])).rows[0].id as string; await id("now()"); await id("now()");
+    const pend = [await id("null"), await id("null")], two = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 }); await Promise.all(pend.map((x) => two.query("update login.factors set verified_at=now() where id=$1", [x]))); await two.end();
+    expect((await admin.query("select 1 from login.factors where user_id=$1 and verified_at is not null", [who.userId])).rowCount).toBe(3);
+  });
+  it("改密碼函式收到空的舊密碼或新密碼一律拒絕", async () => {
+    await admin.query("update login.users set password_hash=login.crypt('p', login.gen_salt('bf',4)) where id=$1", [who.userId]);
+    for (const [o, n] of [[null, "n"], ["p", null]]) expect((await pool.query("select login.change_password($1,$2,$3,$4) ok", [who.userId, o, n, randomUUID()])).rows[0].ok).toBe(false);
   });
   it("改密碼要知道舊密碼，改完其他登入都失效，別人的不受影響", async () => {
     const mk = async (p: string) => { const id = await makeUser(); users.push(id); await admin.query("update login.users set password_hash=login.crypt($2, login.gen_salt('bf',4)) where id=$1", [id, p]); const s = []; for (let i = 0; i < 2; i++) s.push((await admin.query("insert into login.sessions(user_id,token_hash,expires_at) values ($1,gen_random_uuid()::text,now()+interval '1 day') returning id", [id])).rows[0].id as string); return { id, s }; };
@@ -92,4 +108,13 @@ describe("匯出與刪除", () => {
     await vi.waitFor(async () => expect((await asUser(who, (tx) => tx.query("select 1 from app.audit where action='data.exported'"))).rowCount).toBe(0)); expect((await asUser(who, (tx) => tx.query("select 1 from app.audit where action='data.export_started'"))).rowCount).toBe(6);
   });
   it("排程身分不能刪除全部資料", async () => { await expect(eraseAll({ ...who, assurance: "system" })).rejects.toThrow(/forbidden/); });
+});
+
+it("下載很慢時匯出不會被資料庫中斷", async () => {
+  await closePool(); const url = process.env.DATABASE_URL!; vi.stubEnv("DATABASE_URL", `${url}${url.includes("?") ? "&" : "?"}options=-c%20idle_in_transaction_session_timeout%3D300`);
+  try {
+    const r = exportStream(who).getReader(); let text = ""; const dec = new TextDecoder();
+    for (let n = 0; ; n++) { const { done, value } = await r.read(); if (done) break; text += dec.decode(value); if (n === 2) await new Promise((x) => setTimeout(x, 900)); }
+    expect(JSON.parse(text).complete).toBe(true);
+  } finally { vi.unstubAllEnvs(); await closePool(); }
 });

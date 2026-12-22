@@ -14,6 +14,7 @@ export function exportStream(who: Identity): ReadableStream<Uint8Array> {
   const put = (s: string) => w.write(enc.encode(s));
   // 先記下「開始匯出」：就算中途斷線，也查得到有資料送出去過
   void asUser(who, (tx) => audit(tx, who.userId, "data.export_started", "all")).then(() => asUser(who, async (tx) => {
+    await tx.query("set local idle_in_transaction_session_timeout = '15min'"); // 網路慢時會停下來等對方接收
     const section = async (name: string, sql: string, map: (r: Record<string, unknown>) => unknown = (r) => r, page = PAGE) => {
       await put(`,\n"${name}": [`);
       await tx.query(`declare c no scroll cursor for ${sql}`);

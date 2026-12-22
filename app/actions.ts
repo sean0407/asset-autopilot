@@ -5,12 +5,11 @@ import { redirect } from "next/navigation";
 import type { State } from "@/components/form";
 import { ConnectorError } from "@/lib/connectors/types";
 import { BANKS, type BankId } from "@/lib/parsers/types";
-import { MAX_ACCOUNTS } from "@/lib/schedule";
 import { parseAmount } from "@/lib/domain/money";
 import { changePassword, clientIp, currentOwner, factorCount, currentSession, elevate, endSession, LOCKED, network, newFactor, passwordLogin, passwordProblem, recordDevice, requireOwner, signUp, verifyCode } from "@/lib/server/auth";
 import { updateRates } from "@/lib/server/daily";
 import { fingerprint, sha256 } from "@/lib/server/crypto";
-import { asUser, enrollAllowed, enrollBegin, enrollDone, limited, ownerIds, ownerReady } from "@/lib/server/db";
+import { asUser, enrollAllowed, enrollBegin, enrollDone, limited, ownerReady } from "@/lib/server/db";
 import { deleteAccount, eraseAll } from "@/lib/server/export";
 import { importText } from "@/lib/server/inbound";
 import { answer, undoAnswer } from "@/lib/server/ledger";
@@ -36,7 +35,7 @@ export async function register(_: State, f: FormData): Promise<State> {
   const email = str(f, "email").trim().toLowerCase(), password = str(f, "password"), problem = passwordProblem(password);
   if (!/^[\x21-\x3f\x41-\x7e]{1,64}@[a-z0-9.-]{1,180}\.[a-z0-9-]{2,}$/.test(email)) return { message: "Email 格式不對" }; if (problem) return { message: problem };
   if (str(f, "agree") !== "1") return { message: "請先閱讀並同意條款與隱私說明" };
-  const ok = await limited(`signup:${fingerprint("login", network(await clientIp()))}`, 10, async () => (await ownerIds()).length < MAX_ACCOUNTS && (await signUp(email, password, codeHash(str(f, "invite").slice(0, 100)))) || false);
+  const ok = await limited(`signup:${fingerprint("login", network(await clientIp()))}`, 10, async () => (await signUp(email, password, codeHash(str(f, "invite").slice(0, 100)))) || false);
   if (!ok) return { message: ok === null ? LOCKED : "邀請碼無效、名額已滿，或這個 Email 不能使用" };
   await passwordLogin(email, password); redirect("/login");
 }
@@ -52,7 +51,8 @@ export async function verifyLogin(_: State, f: FormData): Promise<State> {
   const id = s.userId, ready = await ownerReady(id), factor = str(f, "factor"), code = codeHash(str(f, "activation").slice(0, 100));
   // 第一次綁定：啟用碼要再對一次，而且只驗剛才產生的那個驗證器
   if (!ready && (!UUID.test(factor) || !(await enrollAllowed(id, code)))) return { message: "啟用碼已過期，請重新整理再試" };
-  const r = await verifyCode(id, str(f, "code"), ready ? undefined : factor, "login"); if (!r.ok) return { message: ready ? r.message : `${r.message}。如果開過兩次這一頁，請用最後掃描的那一個` };
+  const r = await verifyCode(id, str(f, "code"), ready ? undefined : factor, "login"); if (!r.ok && ready) after(() => flush({ userId: id, assurance: "system" })); // 鎖住的通知馬上送
+  if (!r.ok) return { message: ready ? r.message : `${r.message}。如果開過兩次這一頁，請用最後掃描的那一個` };
   if (!ready && !(await enrollDone(id, code, factor, s.id))) return { message: "設定失敗，請重新整理再試" };
   await elevate(s); const who = { userId: id, assurance: "aal2" as const }; await recordDevice(who); after(() => flush(who)); redirect("/");
 }

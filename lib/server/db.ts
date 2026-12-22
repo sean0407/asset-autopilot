@@ -63,7 +63,7 @@ export const enrollDone = (u: string, hash: string, factor: string, session: str
 /** 先記一次失敗再驗證，成功才清掉。回傳 null 表示已鎖住 15 分鐘。 */
 export async function limited<T>(key: string, max: number, check: () => Promise<T | false>): Promise<T | false | null> {
   if (!(await flag("app.attempt_begin($1,$2)", [key, max]))) return null;
-  const r = await check(); if (r !== false) await pool().query("select app.attempt_ok($1)", [key]);
+  const r = await check(); await (r === false ? pool().query("select app.attempt_fail($1,$2)", [key, max]) : pool().query("select app.attempt_ok($1)", [key]));
   return r;
 }
 export const closePool = async () => { await globalThis.__pool?.end(); globalThis.__pool = undefined; };

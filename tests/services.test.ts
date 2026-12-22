@@ -100,7 +100,7 @@ describe("規則、通知與資料權利", () => {
   it("LINE 只寄給指定的帳號，別人的資產通知不會寄過去", async () => {
     const f = vi.fn(async () => new Response("{}")); vi.stubGlobal("fetch", f); for (const [k, v] of Object.entries({ LINE_CHANNEL_TOKEN: "t", LINE_USER_ID: "u", LINE_ENABLED: "1", LINE_ACCOUNT_ID: randomUUID() })) vi.stubEnv(k, v);
     try {
-      await q("insert into app.notifications(user_id,kind,dedupe,body) values ($1,'weekly','a','hi')", [who.userId]); expect(await flush(who)).toEqual({ sent: 0, waiting: true }); expect(f).not.toHaveBeenCalled();
+      await q("insert into app.notifications(user_id,kind,dedupe,body) values ($1,'weekly','a','hi')", [who.userId]); expect(await flush(who)).toEqual({ sent: 0, failed: 0, waiting: true }); expect(f).not.toHaveBeenCalled();
       vi.stubEnv("LINE_ACCOUNT_ID", who.userId); expect((await flush(who)).sent).toBe(1); expect(f).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
   });
@@ -124,8 +124,8 @@ describe("規則、通知與資料權利", () => {
     await run(new Date("2026-12-27T12:00:00Z")); await run(new Date("2026-12-28T00:00:00Z")); const n = await q("select body from app.notifications"); expect(n).toHaveLength(1); expect(n[0].body.split("\n")).toHaveLength(3); expect(n[0].body).toContain("83%"); expect(digest(await home()).split("\n").length).toBeLessThanOrEqual(3);
   });
   it("沒設定 LINE 就留在佇列；送出失敗會重試，不重複送", async () => {
-    await q("insert into app.notifications(user_id,kind,dedupe,body) values ($1,'weekly','a','hi')", [who.userId]); expect(await flush(who)).toEqual({ sent: 0, waiting: true });
-    const f = vi.fn().mockResolvedValueOnce(new Response("", { status: 500 })).mockResolvedValue(new Response("{}")); await flush(who, lineDeliver(f as never)); expect((await q("select status from app.notifications"))[0].status).toBe("queued");
+    await q("insert into app.notifications(user_id,kind,dedupe,body) values ($1,'weekly','a','hi')", [who.userId]); expect(await flush(who)).toEqual({ sent: 0, failed: 0, waiting: true });
+    const f = vi.fn().mockResolvedValueOnce(new Response("", { status: 500 })).mockResolvedValue(new Response("{}")); expect((await flush(who, lineDeliver(f as never))).failed).toBe(1); expect((await q("select status from app.notifications"))[0].status).toBe("queued");
     await flush(who, lineDeliver(f as never)); await flush(who, lineDeliver(f as never)); expect(f).toHaveBeenCalledTimes(2); expect(f.mock.calls[0]![1].headers["x-line-retry-key"]).toBe(f.mock.calls[1]![1].headers["x-line-retry-key"]);
   });
   it("持股匯入不會自動變成即時值", async () => { await importHoldings(who, "firstrade", "日期,代號,股數,單價,幣別\n2026-11-30,VTI,10,300,USD\n2026-11-30,總計,,3000,USD", NOW); expect((await q("select value_kind from app.accounts"))[0].value_kind).toBe("statement"); });
