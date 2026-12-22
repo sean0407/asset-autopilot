@@ -12,8 +12,10 @@ const MAX = 4_000_000;
 export async function request(ctx: Context, url: string, init: RequestInit = {}): Promise<{ status: number; text: string }> {
   if (!url.startsWith("https://")) throw new ConnectorError("config", "只允許 https", HELP.unavailable);
   let res: Response;
-  try { res = await ctx.fetch(url, { ...init, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) }); }
+  try { res = await ctx.fetch(url, { ...init, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(15_000) }); }
   catch { throw new ConnectorError("unavailable", "連不上平台", HELP.unavailable); }
+  // Cloudflare 不支援 redirect: "error"，所以自己擋：轉址一律當失敗，不跟過去
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) { await res.body?.cancel(); throw new ConnectorError("unavailable", "平台要求轉址", HELP.unavailable); }
   const reader = res.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
   try {
     while (reader) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > MAX) { await reader.cancel(); throw new ConnectorError("format", "回應太大", HELP.format); } chunks.push(value); }

@@ -7,7 +7,7 @@ const { ADMIN_DATABASE_URL: url, INDEX_KEY = "" } = process.env, reset = process
 if (!url || (!invite && root.length !== 32)) { console.error("缺少 ADMIN_DATABASE_URL，或 INDEX_KEY 不正確"); process.exit(1); }
 // 去掉容易看錯的 0 O 1 I L
 const raw = Array.from({ length: 20 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[randomInt(31)]).join(""), hash = createHash("sha256").update(raw).digest("base64url"), shown = raw.match(/.{5}/g).join("-");
-let email = "", secret = "";
+let email = "", secret = "", account = "";
 if (!invite) {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY }), lines = rl[Symbol.asyncIterator]();
   const ask = async (q, hide) => { process.stdout.write(q); if (hide) rl._writeToOutput = () => {}; const v = (await lines.next()).value ?? ""; if (hide) process.stdout.write("\n"); return v; };
@@ -28,8 +28,8 @@ try {
   } else {
     if ((await db.query("select 1 from app.owners")).rowCount) throw new Error("已經有帳號了。驗證器遺失請加 --reset，要邀請別人請加 --invite");
     const id = (await db.query("insert into login.users(email, password_hash) values ($1, login.crypt($2, login.gen_salt('bf', 11))) returning id", [email, secret])).rows[0].id;
-    await db.query("insert into app.owners(user_id, enroll_hash, enroll_expires_at) values ($1,$2,now()+interval '24 hours')", [id, hash]);
+    await db.query("insert into app.owners(user_id, enroll_hash, enroll_expires_at) values ($1,$2,now()+interval '24 hours')", [id, hash]); account = id;
   }
   await db.query("commit");
-  console.log(invite ? `邀請碼（7 天內有效，只能用一次，只顯示這一次）：\n\n  ${shown}` : `完成。啟用碼（24 小時內有效，只顯示這一次）：\n\n  ${shown}\n\n用 Email 和密碼登入後，輸入這組碼來綁定驗證器。`);
+  console.log(invite ? `邀請碼（7 天內有效，只能用一次，只顯示這一次）：\n\n  ${shown}` : `完成。啟用碼（24 小時內有效，只顯示這一次）：\n\n  ${shown}\n\n用 Email 和密碼登入後，輸入這組碼來綁定驗證器。${account ? `\n帳號編號：${account}` : ""}`);
 } catch (e) { await db.query("rollback").catch(() => {}); console.error(e.message); process.exitCode = 1; } finally { await db.end(); }

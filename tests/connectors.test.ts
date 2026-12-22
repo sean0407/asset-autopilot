@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { CONNECTORS, available, connectorOf } from "@/lib/connectors";
 import { mergeHoldings, parseFlex, parseHoldingsCsv, pause } from "@/lib/connectors/brokers";
-import { parseJson } from "@/lib/connectors/http";
+import { getJson, parseJson } from "@/lib/connectors/http";
 import { fetchRates } from "@/lib/connectors/rates";
 import type { Connector, Snapshot } from "@/lib/connectors/types";
 import { NOW, binance, fake, rates } from "./fake";
@@ -60,6 +60,11 @@ describe("資產內容", () => {
   it("同代號不同價格不會互相覆蓋", () => { const x = (quantity: string, price: string) => ({ symbol: "A", quantity, price, currency: "USD" }); expect(mergeHoldings([x("1", "2"), x("3", "2"), x("1", "5")]).map((h) => [h.symbol, h.quantity])).toEqual([["A", "4"], ["A (2)", "1"]]); });
 });
 describe("共用行為", () => {
+  it("對外連線用 Cloudflare 支援的寫法，轉址一律當失敗", async () => {
+    let seen: RequestInit | undefined; const go = (r: Response) => getJson({ now: () => NOW, fetch: (async (_u: string, i?: RequestInit) => { seen = i; return r; }) as typeof fetch }, "https://x.test/");
+    expect(await go(Response.json({ a: 1 }))).toEqual({ a: "1" }); expect(seen?.redirect).toBe("manual");
+    for (const s of [301, 302, 307, 308]) await expect(go(new Response("{}", { status: s, headers: { location: "https://evil.test/" } }))).rejects.toThrow("平台要求轉址");
+  });
   it("大數字不失真", () => expect(parseJson('{"a":12345678901234567890.123456789012345678}')).toEqual({ a: "12345678901234567890.123456789012345678" }));
   it("匯率算得對，查不到的列出來", async () => { const r = await fetchRates(fake(rates), ["BTC", "EUR", "NOPE"]); expect(Object.fromEntries(r.rows.map((x) => [x.symbol, Number(x.twd)]))).toEqual({ USD: 32, EUR: 35, BTC: 3200000 }); expect(r.missing).toEqual(["NOPE"]); });
   it("只有測試環境看得到模擬銀行", () => { delete process.env.ALLOW_SIMULATED; expect(available().some((c) => c.testOnly)).toBe(false); expect(connectorOf("sim-eubank")).toBeNull(); });

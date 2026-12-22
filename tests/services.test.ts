@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { admin, dropUser, makeUser } from "./setup-db";
 import { NOW, binance, fake, rates } from "./fake";
@@ -97,6 +97,13 @@ describe("手機與信箱", () => {
 });
 
 describe("規則、通知與資料權利", () => {
+  it("LINE 只寄給指定的帳號，別人的資產通知不會寄過去", async () => {
+    const f = vi.fn(async () => new Response("{}")); vi.stubGlobal("fetch", f); for (const [k, v] of Object.entries({ LINE_CHANNEL_TOKEN: "t", LINE_USER_ID: "u", LINE_ENABLED: "1", LINE_ACCOUNT_ID: randomUUID() })) vi.stubEnv(k, v);
+    try {
+      await q("insert into app.notifications(user_id,kind,dedupe,body) values ($1,'weekly','a','hi')", [who.userId]); expect(await flush(who)).toEqual({ sent: 0, waiting: true }); expect(f).not.toHaveBeenCalled();
+      vi.stubEnv("LINE_ACCOUNT_ID", who.userId); expect((await flush(who)).sent).toBe(1); expect(f).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
   it("房貸照表更新並排進待付款，扣款帳戶記得住", async () => {
     expect(await addManual(who, { name: "房貸", kind: "loan", currency: "TWD", amount: "1,000,000", rate: "2.1", months: "240", first: "2027-01-05" }, NOW)).toMatchObject({ ok: true });
     const bank = await addManual(who, { name: "薪轉", kind: "bank", currency: "TWD", amount: "1000" }, NOW); let h = await home(); expect(h.net.twd.toString()).toBe("-999000"); expect(h.plan.rows).toHaveLength(1); expect(h.plan.unknownPay).toHaveLength(1);

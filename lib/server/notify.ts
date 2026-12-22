@@ -19,18 +19,19 @@ export async function queueRoutine(tx: Tx, userId: string, now: Date) {
 }
 
 export type Deliver = (body: string, retryKey: string) => Promise<{ ok: boolean; retry: boolean; error?: string }>;
-export const lineReady = () => Boolean(process.env.LINE_CHANNEL_TOKEN && process.env.LINE_USER_ID && process.env.LINE_ENABLED === "1");
+/** LINE 只接一個收件人，所以只替指定的那個帳號寄，其他人的通知不能寄過去 */
+export const lineReady = (userId: string) => Boolean(process.env.LINE_ACCOUNT_ID === userId && process.env.LINE_CHANNEL_TOKEN && process.env.LINE_USER_ID && process.env.LINE_ENABLED === "1");
 export function lineDeliver(fetcher: typeof fetch = fetch): Deliver {
   return async (text, key) => {
     try {
-      const r = await fetcher("https://api.line.me/v2/bot/message/push", { method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${process.env.LINE_CHANNEL_TOKEN}`, "content-type": "application/json", "x-line-retry-key": key }, body: JSON.stringify({ to: process.env.LINE_USER_ID, messages: [{ type: "text", text: text.slice(0, 4900) }] }) });
+      const r = await fetcher("https://api.line.me/v2/bot/message/push", { method: "POST", redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${process.env.LINE_CHANNEL_TOKEN}`, "content-type": "application/json", "x-line-retry-key": key }, body: JSON.stringify({ to: process.env.LINE_USER_ID, messages: [{ type: "text", text: text.slice(0, 4900) }] }) });
       // 409＝同一則先前已送達
       return r.ok || r.status === 409 ? { ok: true, retry: false } : { ok: false, retry: r.status === 429 || r.status >= 500, error: `LINE ${r.status}` };
     } catch { return { ok: false, retry: true, error: "LINE 連不上" }; }
   };
 }
 /** 沒設定 LINE 時全部留在佇列，不改用其他管道 */
-export async function flush(who: Identity, deliver: Deliver | null = lineReady() ? lineDeliver() : null) {
+export async function flush(who: Identity, deliver: Deliver | null = lineReady(who.userId) ? lineDeliver() : null) {
   if (!deliver) return { sent: 0, waiting: true };
   let sent = 0;
   for (let i = 0; i < 20; i++) {

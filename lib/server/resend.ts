@@ -7,14 +7,14 @@ const strip = (h: string) => h.replace(/<(script|style)[\s\S]*?<\/\1>/gi, "").re
 /** webhook 只帶編號，內文與附件要再取一次 */
 export async function fetchMail(id: string, f: typeof fetch = fetch): Promise<Mail> {
   if (!/^[\w-]{10,64}$/.test(id)) throw new Error("編號不對");
-  const get = async (p: string) => { const r = await f(`https://api.resend.com/emails/receiving/${id}${p}`, { headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}` }, redirect: "error", signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw new Error(`收信服務 ${r.status}`); return r.json(); };
+  const get = async (p: string) => { const r = await f(`https://api.resend.com/emails/receiving/${id}${p}`, { headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}` }, redirect: "manual", signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw new Error(`收信服務 ${r.status}`); return r.json(); };
   const m = Email.parse(await get("")), files = Files.parse(await get("/attachments")).data, pdfs: Mail["pdfs"] = [], skipped: NonNullable<Mail["skipped"]> = [];
   for (const [i, a] of files.filter((x) => /pdf/i.test(x.content_type ?? "") || /\.pdf$/i.test(x.filename ?? "")).entries()) {
     const name = a.filename ?? "帳單.pdf", skip = (reason: string) => skipped.push({ name: `${i + 1}-${name}`, reason });
     if (i >= 5) { skip("一封信最多處理 5 份"); continue; }
     const u = new URL(a.download_url); if (u.protocol !== "https:" || !/(^|\.)resend\.(com|app|dev)$/.test(u.hostname)) { skip("下載位置不是收信服務"); continue; }
     if ((a.size ?? 0) > 8_000_000) { skip("檔案超過 8 MB"); continue; }
-    const r = await f(u, { redirect: "error", signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`附件 ${r.status}`);
+    const r = await f(u, { redirect: "manual", signal: AbortSignal.timeout(20_000) }); if (!r.ok) throw new Error(`附件 ${r.status}`);
     const bytes = new Uint8Array(await r.arrayBuffer()); if (bytes.length <= 8_000_000) pdfs.push({ name, bytes }); else skip("檔案超過 8 MB");
   }
   const auth = Object.entries(m.headers ?? {}).find(([k]) => k.toLowerCase() === "authentication-results")?.[1];

@@ -61,6 +61,8 @@ test("完整流程", async ({ page, request, browser }) => {
   // 手動帳戶
   await page.goto("/add"); await page.getByLabel("名稱").fill("現金"); await page.getByLabel("目前金額").fill("一萬"); await page.getByRole("button", { name: "加入帳戶" }).click(); await expect(page.getByText("金額看不懂")).toBeVisible(); await expect(page.getByLabel("名稱")).toHaveValue("現金");
   await page.getByLabel("目前金額").fill("12,000"); await page.getByRole("button", { name: "加入帳戶" }).click(); await expect(page.getByRole("heading", { name: "現金" })).toBeVisible(); await expect(page.locator(".big")).toHaveText("NT$12,000");
+  // 在 Cloudflare 的執行環境裡真的連得出去：新增帳戶時會抓一次公開匯率
+  expect((await db.query("select 1 from app.rates where user_id=$1 and symbol='USD'", [uid])).rowCount, "對外連線失敗").toBeGreaterThan(0);
   await page.goto("/add"); await page.getByLabel("種類").selectOption("loan"); await check(page, "04-add");
 
   // 兩支手機同一筆、再加可疑的一筆
@@ -77,7 +79,7 @@ test("完整流程", async ({ page, request, browser }) => {
   const long = "名稱很長的測試銀行外幣綜合活期儲蓄存款數位帳戶", base = Date.now(), ago = (d: number) => new Date(base - d * 86_400_000); // 同一個基準時間，現金和持股才是同一份快照
   const src = (await db.query("insert into app.sources(user_id,connector,label,status,permission,last_error_code,last_error_help,last_success_at) values ($1,'binance','Binance','broken','read_only','auth','金鑰無效、過期或被刪除。到原平台確認後，重新建立一把唯讀金鑰貼上。',$2) returning id", [uid, ago(3)])).rows[0].id;
   const pend = (await db.query("insert into app.sources(user_id,connector,label,status,permission) values ($1,'max','MAX','pending','unverifiable') returning id", [uid])).rows[0].id;
-  await db.query("insert into app.rates values ($1,'USD',$2,'32','測試'),($1,'BTC',$2,'3200000','測試')", [uid, ago(9)]);
+  await db.query("insert into app.rates values ($1,'USD',$2,'32','測試'),($1,'BTC',$2,'3200000','測試'),($1,'USD',$3,'32','測試')", [uid, ago(9), ago(0)]);
   let bank = "";
   for (let i = 0; i < 18; i++) { const a = (await db.query("insert into app.accounts(user_id,name,kind,value_kind,source_id,external_ref) values ($1,$2,$3,$4,$5,$6) returning id", [uid, `${long}${i + 1}`, i < 9 ? "bank" : i < 15 ? "brokerage" : "property", i < 9 ? "estimated" : i < 15 ? "live" : "manual", i >= 9 && i < 15 ? src : null, `x${i}`])).rows[0].id; if (!i) bank = a;
     await db.query("insert into app.balances(user_id,account_id,as_of,amount,currency) values ($1,$2,$3,$4,'TWD'),($1,$2,$5,$6,'TWD')", [uid, a, ago(9), 1234567 * (i + 1), ago(2), 1240000 * (i + 1)]);
@@ -93,7 +95,7 @@ test("完整流程", async ({ page, request, browser }) => {
   await page.getByRole("button", { name: "是我刷的", exact: true }).click(); const t0 = Date.now(); await page.waitForURL(/done=/); console.log("回答後換頁", Date.now() - t0, "ms"); await expect(page.getByText("已記入支出。")).toBeVisible();
   await page.goto("/ask"); await expect(page.getByRole("heading", { name: "這是同一筆消費嗎？" })).toBeVisible(); await check(page, "08-ask");
   await page.getByRole("button", { name: "兩筆不同消費" }).click(); await expect(page.getByText("兩筆都記入了。")).toBeVisible(); await check(page, "09-done"); const done = page.url(); await page.goto("/ask?kept=1"); await expect(page.getByText("沒有復原。")).toBeVisible(); await check(page, "09b-kept"); await page.goto(done); await page.getByRole("button", { name: "復原" }).click(); await expect(page.getByRole("heading", { name: "這是同一筆消費嗎？" })).toBeVisible();
-  await page.goto("/accounts"); for (let n = 10; n <= 15; n++) await expect(page.getByText(`NT$${(403_840_874_245 + 1_240_000 * n).toLocaleString("en-US")}`)).toBeVisible(); await check(page, "10-accounts"); await page.goto(`/accounts/${bank}`); await check(page, "11-bank"); const broker = (await db.query("select id from app.accounts where kind='brokerage' limit 1")).rows[0].id; await page.goto(`/accounts/${broker}`); await expect(page.getByText("NT$12,400,000")).toBeVisible(); await check(page, "12-broker");
+  await page.goto("/accounts"); for (let n = 10; n <= 15; n++) await expect(page.getByText(`NT$${(390_184_419_560 + 1_240_000 * n).toLocaleString("en-US")}`)).toBeVisible(); await check(page, "10-accounts"); await page.goto(`/accounts/${bank}`); await check(page, "11-bank"); const broker = (await db.query("select id from app.accounts where kind='brokerage' limit 1")).rows[0].id; await page.goto(`/accounts/${broker}`); await expect(page.getByText("NT$12,400,000")).toBeVisible(); await check(page, "12-broker");
   await page.goto("/sources"); await check(page, "13-sources"); await page.goto(`/sources/${src}`); await check(page, "14-broken"); await page.goto(`/sources/${pend}`); await expect(page.getByText("要你同意才會啟用")).toBeVisible(); await check(page, "15-approve");
   await db.query("update app.sources set status='active', candidate_enc='x', candidate_at=now() where id=$1", [pend]); await page.reload(); await expect(page.getByText("新金鑰要你同意才會換上")).toBeVisible(); await check(page, "15c-candidate");
   await page.goto("/sources/new/max"); await expect(page.getByText("沒有提供查詢金鑰權限的方法")).toBeVisible(); await check(page, "15b-max"); await page.goto("/sources/new/binance"); await check(page, "16-connect"); await page.goto("/sources/new/wallet"); await page.getByLabel("公開地址").fill("abandon abandon abandon abandon abandon about"); await page.getByRole("button", { name: "檢查並連接" }).click(); await expect(page.getByText("沒有保存")).toBeVisible(); await check(page, "17-wallet");
