@@ -46,7 +46,7 @@ jobs:
         run: |
           psql "postgresql://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -c "create role owner_local login password 'owner-local' createrole" -c "create database assets owner owner_local"
           npm run db:migrate && npm run db:migrate
-          printf 'DATA_KEYS=v1:%s\nINDEX_KEY=%s\nCRON_SECRET=%s\n' "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          for k in DATA_KEYS INDEX_KEY CRON_SECRET; do v=$(openssl rand -base64 32); [ $k = DATA_KEYS ] && v="v1:$v"; echo "::add-mask::$v"; echo "$k=$v" >> "$GITHUB_ENV"; done
       - name: 單元與資料庫測試
         run: npm test
       - name: 永豐橋接測試

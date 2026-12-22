@@ -37,8 +37,10 @@ describe("資料隔離", () => {
     await expect(run((tx) => tx.query("delete from app.audit"))).rejects.toThrow(/permission denied/);
     await expect(run((tx) => tx.query("select * from login.users"))).rejects.toThrow(/permission denied/);
   });
-  it("Data API 的角色碰不到 app", async () => {
-    for (const role of ["anon", "authenticated"]) { const c = await admin.connect(); try { await c.query("begin"); await c.query(`set local role ${role}`); await expect(c.query("select * from app.accounts")).rejects.toThrow(/permission denied/); } finally { await c.query("rollback"); c.release(); } }
+  it("資料庫裡的其他角色碰不到資產，也不能呼叫登入函式", async () => {
+    for (const sql of ["select * from app.accounts", "select login.check_password('a','b')", "select app.inbox_owner(array['x'])"]) {
+      const c = await admin.connect(); try { await c.query("begin"); await c.query("create role stranger_test"); await c.query("set local role stranger_test"); await expect(c.query(sql), sql).rejects.toThrow(/permission denied/); } finally { await c.query("rollback"); c.release(); }
+    }
   });
   it("連線歸還後身分不殘留", async () => {
     await run((tx) => tx.query("select 1"));
