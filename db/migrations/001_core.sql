@@ -8,6 +8,7 @@ do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'app_server') then create role app_server login noinherit nobypassrls; end if;
 end $$;
 alter role app_server set statement_timeout = '20s';
+alter role app_server set idle_in_transaction_session_timeout = '60s';
 grant app_member to app_server;
 grant app_member to current_user;
 
@@ -27,6 +28,7 @@ create table login.sessions (
   created_at timestamptz not null default now(), expires_at timestamptz not null, verified_at timestamptz -- 通過第二步驗證的時間
 );
 create index on login.sessions (user_id);
+create index on login.sessions (expires_at);
 -- last_step 記住用過的時間格，同一組驗證碼不能用第二次
 create table login.factors (
   id uuid primary key default gen_random_uuid(), user_id uuid not null references login.users(id) on delete cascade,

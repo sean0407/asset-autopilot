@@ -7,7 +7,7 @@ import { ConnectorError } from "@/lib/connectors/types";
 import { BANKS, type BankId } from "@/lib/parsers/types";
 import { MAX_ACCOUNTS } from "@/lib/schedule";
 import { parseAmount } from "@/lib/domain/money";
-import { changePassword, clientIp, currentOwner, currentSession, elevate, endSession, LOCKED, newFactor, passwordLogin, passwordProblem, recordDevice, requireOwner, signUp, verifyCode } from "@/lib/server/auth";
+import { changePassword, clientIp, currentOwner, factorCount, currentSession, elevate, endSession, LOCKED, network, newFactor, passwordLogin, passwordProblem, recordDevice, requireOwner, signUp, verifyCode } from "@/lib/server/auth";
 import { updateRates } from "@/lib/server/daily";
 import { fingerprint, sha256 } from "@/lib/server/crypto";
 import { asUser, enrollAllowed, enrollBegin, enrollDone, limited, ownerIds, ownerReady } from "@/lib/server/db";
@@ -25,7 +25,7 @@ const idOf = (f: FormData) => { const v = str(f, "id"); if (!UUID.test(v)) throw
 // ---------- 登入 ----------
 const codeHash = (v: string) => sha256(v.toUpperCase().replace(/[^A-Z0-9]/g, ""));
 export async function signIn(_: State, f: FormData): Promise<State> {
-  const email = str(f, "email").trim().toLowerCase(), key = `pw:${fingerprint("login", `${email}|${await clientIp()}`)}`;
+  const email = str(f, "email").trim().toLowerCase(), key = `pw:${fingerprint("login", `${email}|${network(await clientIp())}`)}`;
   const id = await limited(key, 10, () => passwordLogin(email, str(f, "password")));
   if (!id) return { message: id === null ? LOCKED : "Email 或密碼不對" };
   redirect("/login");
@@ -34,11 +34,10 @@ export async function signIn(_: State, f: FormData): Promise<State> {
 export async function register(_: State, f: FormData): Promise<State> {
   if (process.env.SIGNUP !== "invite") return { message: "目前沒有開放註冊" };
   const email = str(f, "email").trim().toLowerCase(), password = str(f, "password"), problem = passwordProblem(password);
-  if (!/^[^\s@]{1,64}@[^\s@]{1,180}\.[^\s@]{2,}$/.test(email)) return { message: "Email 格式不對" }; if (problem) return { message: problem };
+  if (!/^[\x21-\x3f\x41-\x7e]{1,64}@[a-z0-9.-]{1,180}\.[a-z0-9-]{2,}$/.test(email)) return { message: "Email 格式不對" }; if (problem) return { message: problem };
   if (str(f, "agree") !== "1") return { message: "請先閱讀並同意條款與隱私說明" };
-  if ((await ownerIds()).length >= MAX_ACCOUNTS) return { message: "目前名額已滿" }; // 每日排程一次最多照顧這麼多人
-  const ok = await limited(`signup:${fingerprint("login", await clientIp())}`, 10, async () => (await signUp(email, password, codeHash(str(f, "invite").slice(0, 100)))) || false);
-  if (!ok) return { message: ok === null ? LOCKED : "邀請碼無效，或這個 Email 不能使用" };
+  const ok = await limited(`signup:${fingerprint("login", network(await clientIp()))}`, 10, async () => (await ownerIds()).length < MAX_ACCOUNTS && (await signUp(email, password, codeHash(str(f, "invite").slice(0, 100)))) || false);
+  if (!ok) return { message: ok === null ? LOCKED : "邀請碼無效、名額已滿，或這個 Email 不能使用" };
   await passwordLogin(email, password); redirect("/login");
 }
 /** 第一次綁定：除了密碼，還要一次性啟用碼（或註冊時的邀請碼） */
@@ -53,7 +52,7 @@ export async function verifyLogin(_: State, f: FormData): Promise<State> {
   const id = s.userId, ready = await ownerReady(id), factor = str(f, "factor"), code = codeHash(str(f, "activation").slice(0, 100));
   // 第一次綁定：啟用碼要再對一次，而且只驗剛才產生的那個驗證器
   if (!ready && (!UUID.test(factor) || !(await enrollAllowed(id, code)))) return { message: "啟用碼已過期，請重新整理再試" };
-  const r = await verifyCode(id, str(f, "code"), ready ? undefined : factor); if (!r.ok) return { message: ready ? r.message : `${r.message}。如果開過兩次這一頁，請用最後掃描的那一個` };
+  const r = await verifyCode(id, str(f, "code"), ready ? undefined : factor, "login"); if (!r.ok) return { message: ready ? r.message : `${r.message}。如果開過兩次這一頁，請用最後掃描的那一個` };
   if (!ready && !(await enrollDone(id, code, factor, s.id))) return { message: "設定失敗，請重新整理再試" };
   await elevate(s); const who = { userId: id, assurance: "aal2" as const }; await recordDevice(who); after(() => flush(who)); redirect("/");
 }
@@ -70,7 +69,8 @@ export async function updatePassword(_: State, f: FormData): Promise<State> {
 }
 /** 備用驗證器：手機掉了還進得來 */
 export async function startBackup(code: string): Promise<{ qr: string; secret: string; id: string } | { error: string }> {
-  const who = await requireOwner(), r = await verifyCode(who.userId, String(code)); return r.ok ? newFactor(who.userId) : { error: r.message };
+  const who = await requireOwner(); if ((await factorCount(who.userId)) >= 3) return { error: "最多三個驗證器" };
+  const r = await verifyCode(who.userId, String(code)); return r.ok ? newFactor(who.userId) : { error: r.message };
 }
 export async function confirmBackup(_: State, f: FormData): Promise<State> {
   const who = await requireOwner(), id = str(f, "factor"); if (!UUID.test(id)) return { message: "請重新整理再試" };

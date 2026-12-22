@@ -37,6 +37,15 @@ it("連續猜錯會鎖住，同時送很多次也一樣；猜對就歸零", asyn
   expect(check).toHaveBeenCalledTimes(5); expect(r.filter((x) => x === null)).toHaveLength(7); expect(await limited(k, 5, async () => true)).toBeNull();
   await admin.query("update gate.attempts set locked_until=now()-interval '1 second' where key=$1", [k]); expect(await limited(k, 5, async () => true)).toBe(true); expect((await admin.query("select 1 from gate.attempts where key=$1", [k])).rowCount).toBe(0);
 });
+it("換 IPv6 位址不能重算密碼次數", async () => {
+  const { network } = await import("@/lib/server/auth"); expect(network("2001:db8:0:1::1")).toBe(network("2001:0DB8:0000:0001:ffff:1:2:3")); expect(network("2001:db8:0:2::1")).not.toBe(network("2001:db8:0:1::1")); expect(network("::1")).toBe("0:0:0:0"); expect(network("203.0.113.7")).toBe("203.0.113.7");
+});
+it("登入時亂試驗證碼只鎖登入、會通知本人，不影響已登入的操作", async () => {
+  const { verifyCode, newFactor, LOCKED } = await import("@/lib/server/auth"), f = await newFactor(who.userId), at = Math.floor(Date.now() / 30_000); await admin.query("update login.factors set verified_at=now() where id=$1", [f.id]);
+  const good = codeAt(f.secret, at), wrong = good === "000000" ? "000001" : "000000"; for (let i = 0; i < 5; i++) expect((await verifyCode(who.userId, wrong, undefined, "login")).ok).toBe(false);
+  expect(await verifyCode(who.userId, good, undefined, "login")).toEqual({ ok: false, message: LOCKED }); expect((await admin.query("select 1 from app.notifications where user_id=$1 and dedupe like 'locked:%'", [who.userId])).rowCount).toBe(1);
+  expect((await verifyCode(who.userId, codeAt(f.secret, at + 1))).ok).toBe(true); expect((await verifyCode(who.userId, codeAt(f.secret, at + 1), f.id)).ok).toBe(false);
+});
 describe("驗證碼", () => {
   it("和標準範例一致（RFC 6238），前後只容許 30 秒", () => {
     const rfc = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; expect(codeAt(rfc, 1)).toBe("287082"); expect(codeAt(rfc, Math.floor(1111111109 / 30))).toBe("081804"); expect(codeAt(rfc, Math.floor(20000000000 / 30))).toBe("353130");

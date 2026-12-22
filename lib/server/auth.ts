@@ -63,11 +63,13 @@ export async function newFactor(userId: string): Promise<{ qr: string; secret: s
 }
 export const LOCKED = "試太多次了，請 15 分鐘後再試";
 export type Checked = { ok: true } | { ok: false; message: string };
-/** 驗證碼可以來自主要或備用驗證器。連錯 5 次鎖 15 分鐘。only：正在綁定的那一個，其他時候只認綁好的。 */
-export async function verifyCode(userId: string, input: string, only?: string): Promise<Checked> {
+/** 驗證碼可以來自主要或備用驗證器。連錯 5 次鎖 15 分鐘。only：正在綁定的那一個，其他時候只認綁好的。
+ * 登入和登入後的操作分開計次：只知道密碼的人亂試，不會害已經登入的本人不能匯出或改密碼；鎖住時會通知本人。
+ */
+export async function verifyCode(userId: string, input: string, only?: string, stage: "login" | "action" = "action"): Promise<Checked> {
   const code = input.replace(/\s/g, ""); if (!/^\d{6}$/.test(code)) return { ok: false, message: "驗證碼是 6 個數字" };
-  const r = await limited(`code:${userId}`, 5, async () => {
-    const rows = (await query(`select id, secret_enc from login.factors where user_id=$1 and ${only ? "id=$2" : "verified_at is not null and $2::uuid is null"}`, [userId, only ?? null])).rows;
+  const r = await limited(`code:${stage}:${userId}`, 5, async () => {
+    const rows = (await query(`select id, secret_enc from login.factors where user_id=$1 and ${only ? "id=$2 and verified_at is null" : "verified_at is not null and $2::uuid is null"}`, [userId, only ?? null])).rows;
     for (const f of rows) {
       const step = matchStep(open(f.secret_enc, factorContext(userId)), code, Date.now()); if (step === null) continue;
       // 一起送兩次也只有一次會成功
@@ -75,10 +77,17 @@ export async function verifyCode(userId: string, input: string, only?: string): 
     }
     return false;
   });
+  if (r === null && stage === "login" && !only) await asUser({ userId, assurance: "system" }, (tx) => queueNotice(tx, userId, "security", `locked:${new Date().toISOString().slice(0, 10)}`, "有人輸入了正確的密碼，但驗證碼連錯很多次。\n如果不是你，請馬上改密碼。"));
   return r ? { ok: true } : { ok: false, message: r === null ? LOCKED : "驗證碼不對或已過期，請輸入新的一組" };
 }
 /** 來源位址。Cloudflare 會覆寫這個標頭，使用者自己填的不算數 */
 export const clientIp = async () => ((await headers()).get("cf-connecting-ip") ?? "").trim().slice(0, 60);
+/** 計次用的來源。IPv6 一個人就有整段 /64，所以只看前半段 */
+export const network = (ip: string) => {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail] = ip.toLowerCase().split("::"), h = head.split(":").filter(Boolean), t = tail === undefined ? [] : tail.split(":").filter(Boolean);
+  return [...h, ...Array<string>(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t].slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":");
+};
 export async function recordDevice(who: Identity) {
   const jar = await cookies(), old = jar.get("device")?.value, id = old && /^[\w-]{43}$/.test(old) ? old : randomBytes(32).toString("base64url");
   jar.set("device", id, { ...cookieOptions, maxAge: 400 * 86_400 });

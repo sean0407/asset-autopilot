@@ -4,17 +4,30 @@ import pg from "pg";
 pg.types.setTypeParser(1082, (v) => v); // date 保持 YYYY-MM-DD，不轉成本機時區
 declare global { var __pool: pg.Pool | undefined }
 const EDGE = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
-function pool() {
+function create() {
   const raw = process.env.DATABASE_URL; if (!raw) throw new Error("缺少 DATABASE_URL");
   const local = /@(127\.0\.0\.1|localhost)[:/]/.test(raw);
-  return (globalThis.__pool ??= new pg.Pool({
-    connectionString: raw.replace(/[?&](sslmode|channel_binding)=[^&]*/g, ""), max: 4, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000,
-    // Cloudflare 不能跨請求共用連線，用完就關；連線池由 Neon 那端負責
-    ...(EDGE ? { maxUses: 1 } : {}),
+  return new pg.Pool({
+    connectionString: raw.replace(/[?&](sslmode|channel_binding)=[^&]*/g, ""), max: 4, idleTimeoutMillis: EDGE ? 0 : 10_000, connectionTimeoutMillis: 10_000,
     // 雲端連線一定驗證憑證；本機資料庫沒有 TLS
     ssl: local ? false : { rejectUnauthorized: true },
-  }));
+  });
 }
+interface RequestContext { waitUntil(p: Promise<unknown>): void }
+const perRequest = new WeakMap<RequestContext, pg.Pool>();
+/** Cloudflare 不能跨請求共用連線，所以每個請求有自己的一組，閒下來就關掉；真正的連線池由 Neon 負責 */
+function edgePool(): pg.Pool {
+  const ctx = (globalThis as unknown as Record<symbol, { ctx?: RequestContext } | undefined>)[Symbol.for("__cloudflare-context__")]?.ctx;
+  if (!ctx) throw new Error("資料庫只能在請求裡使用");
+  const had = perRequest.get(ctx); if (had) return had;
+  const p = create(); perRequest.set(ctx, p); p.on("error", () => { /* 閒置連線被對方關掉 */ });
+  ctx.waitUntil((async () => {
+    for (let quiet = 0; quiet < 3; ) { await new Promise((r) => setTimeout(r, 100)); quiet = p.totalCount === p.idleCount && !p.waitingCount ? quiet + 1 : 0; }
+    perRequest.delete(ctx); await p.end();
+  })().catch(() => { /* 請求已結束，連線會跟著關 */ }));
+  return p;
+}
+const pool = () => (EDGE ? edgePool() : (globalThis.__pool ??= create()));
 /** 只給登入模組用。app_server 本身看不到任何資產資料 */
 export const query = (sql: string, params: unknown[] = []) => pool().query(sql, params);
 
