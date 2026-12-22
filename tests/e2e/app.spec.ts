@@ -19,7 +19,7 @@ async function check(page: Page, name: string, widths = [320, 375, 1280]) {
       const h = document.querySelector("h1")!.getBoundingClientRect(); if (h.top < 0 || h.top > innerHeight) out.push("標題看不到");
       for (const e of document.querySelectorAll<HTMLElement>("main *")) { const r = e.getBoundingClientRect(); if (!r.width || !r.height || e.closest("svg")) continue; if (r.right > w + 1 || r.left < -1) out.push(`超出 ${e.tagName} ${e.textContent?.slice(0, 20)}`);
         const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join(""); if (own.length >= 6 && r.width < 48) out.push(`擠扁 ${own.slice(0, 20)}`);
-        if (e.matches("button,a,select,summary,input:not([type=hidden])") && r.height < 43) out.push(`太小 ${e.tagName} ${own.slice(0, 20)} ${r.height}`); } return out; });
+        if (e.matches("button,a,select,summary,input:not([type=hidden])") && (e.matches("[type=checkbox]") ? e.closest("label")!.getBoundingClientRect() : r).height < 43) out.push(`太小 ${e.tagName} ${own.slice(0, 20)} ${r.height}`); } return out; });
     expect(bad, `${name} ${width}`).toEqual([]); await page.screenshot({ path: `${OUT}/${name}-${width}.png`, fullPage: true });
   }
   await page.setViewportSize({ width: 375, height: 740 });
