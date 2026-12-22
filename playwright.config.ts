@@ -1,0 +1,2 @@
+import { defineConfig } from "@playwright/test";
+export default defineConfig({ testDir: "tests/e2e", workers: 1, timeout: 480_000, reporter: [["list"], ["github"]], use: { trace: "retain-on-failure", baseURL: "http://127.0.0.1:3460", channel: "chrome", locale: "zh-TW", timezoneId: "Asia/Taipei" }, webServer: { command: "npm run preview", url: "http://127.0.0.1:3460/login", reuseExistingServer: false, timeout: 120_000 } });

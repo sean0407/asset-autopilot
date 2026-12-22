@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "asset-autopilot",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "asset-autopilot" }],
+  // 台灣時間每天 19:00
+  "triggers": { "crons": ["0 11 * * *"] },
+  // 靠近資料庫執行，減少來回時間
+  "placement": { "mode": "smart" },
+  "observability": { "enabled": true }
+}

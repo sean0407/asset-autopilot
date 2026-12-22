@@ -1,0 +1,25 @@
+import { closeAccount, confirmBackup, eraseData, rateNotice, saveCost, signOut, startBackup } from "@/app/actions";
+import { Authenticator } from "@/components/authenticator";
+import { Form } from "@/components/form";
+import { Field, Page } from "@/components/ui";
+import { describeAge } from "@/lib/domain/time";
+import { factorCount, LOCKED, requireOwner } from "@/lib/server/auth";
+import { asUser } from "@/lib/server/db";
+import { lineReady } from "@/lib/server/notify";
+import { COST_LIMIT } from "@/lib/server/view";
+const KIND: Record<string, string> = { weekly: "每週摘要", suspicious: "疑似異常扣款", shortfall: "餘額不夠付帳單", source_down: "資料沒有更新", security: "登入或金鑰異常" };
+export default async function Settings({ searchParams }: { searchParams: Promise<{ export?: string }> }) {
+  const who = await requireOwner(), now = new Date(), { export: ex } = await searchParams;
+  const d = await asUser(who, async (tx) => ({ notes: (await tx.query("select * from app.notifications order by created_at desc limit 12")).rows, secs: (await tx.query("select coalesce(sum(seconds) filter (where not setup),0)::int s, coalesce(sum(seconds) filter (where setup),0)::int t from app.attention where started_at > now() - interval '7 days'")).rows[0], cost: Number((await tx.query("select coalesce(sum(twd),0) n from app.costs where month=date_trunc('month', now() at time zone 'Asia/Taipei')::date")).rows[0].n), devices: (await tx.query("select label, last_seen from app.devices order by last_seen desc limit 8")).rows }));
+  const factors = await factorCount(who.userId);
+  const mmss = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`);
+  return <Page title="通知與設定"><section className="group"><h2>通知</h2><p>每週一則摘要，其他時候只有四種情況會打擾你：疑似異常扣款、餘額不夠付帳單、資料中斷、登入或金鑰異常。</p>{!lineReady() && <p className="note">LINE 還沒接上，通知先留在這裡，不會用其他方式寄出。</p>}
+    <ul className="rows">{d.notes.map((n) => <li key={n.id} style={{ padding: "12px 0" }}><b>{KIND[n.kind]}</b> <span className="soft small">{describeAge(n.created_at, now)}，{{ queued: "還沒送出", sent: "已送出", failed: "沒有送出" }[n.status as string]}</span><p style={{ whiteSpace: "pre-line" }}>{n.body}</p>{n.useful === null ? <form action={rateNotice} style={{ display: "flex", gap: 24 }}><input type="hidden" name="id" value={n.id} /><button className="link" name="useful" value="1">有用</button><button className="link" name="useful" value="0">不用告訴我</button></form> : <p className="soft small">你標記為{n.useful ? "有用" : "不需要"}</p>}</li>)}</ul>{!d.notes.length && <p className="soft">還沒有通知。</p>}</section>
+    <section className="group"><h2>花了多少注意力</h2><p>最近 7 天用了 {mmss(d.secs.s)}，目標是 2 分鐘內。設定來源另外花了 {mmss(d.secs.t)}。</p></section>
+    {process.env.SHOW_COSTS === "1" && <section className="group"><h2>系統費用</h2><p className={d.cost >= COST_LIMIT * 0.8 ? "bad" : ""}>本月 NT${Math.round(d.cost).toLocaleString("en-US")}，上限 NT$3,000。</p><Form action={saveCost} submit="記錄費用"><Field label="服務"><input name="service" maxLength={40} required /></Field><Field label="本月金額（台幣）"><input name="twd" inputMode="decimal" maxLength={10} required /></Field></Form></section>}
+    <section className="group"><h2>匯出全部資料</h2><p>包含原始通知和帳單，不含金鑰。檔案沒有加密，請自己收好。最後一行有 "complete": true 才是完整的，沒有就重新下載。</p>{ex && <p className="alert" role="alert">{ex === "locked" ? LOCKED : "驗證碼不對或已過期"}。</p>}<form method="post" action="/api/export"><Field label="驗證碼"><input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} required /></Field><div className="acts"><button className="btn alt">下載</button></div></form></section>
+    <section className="group"><h2>登入過的裝置</h2><ul className="rows">{d.devices.map((x, i) => <li key={i}><div className="row"><span>{x.label}</span><span className="soft">{describeAge(x.last_seen, now)}</span></div></li>)}</ul><form action={signOut} className="acts"><button className="btn alt">登出</button><button className="btn alt" name="all" value="1">登出所有裝置</button></form></section>
+    <section className="group"><h2>備用驗證器</h2><p>{factors > 1 ? `已經有 ${factors} 個驗證器，任何一個都能登入。` : "只有一個驗證器，手機掉了就登不進來。建議在另一台裝置多設一個。"}</p>{factors < 3 && <details><summary className="link">新增備用驗證器</summary><Authenticator start={startBackup} confirm={confirmBackup} button="下一步" gate={<Field label="目前的驗證碼"><input name="first" inputMode="numeric" autoComplete="one-time-code" maxLength={7} required /></Field>} /></details>}</section>
+    <details className="group"><summary className="link">刪除全部資料</summary><p>帳戶、紀錄、原始資料和金鑰都會刪掉，無法復原。要留底請先匯出。</p><Form action={eraseData} submit="永久刪除" danger><Field label="輸入「刪除全部資料」確認"><input name="confirm" autoComplete="off" required /></Field><Field label="驗證碼"><input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} required /></Field></Form></details>
+    <details className="group"><summary className="link">刪除帳號</summary><p>全部資料、驗證器和登入帳號都會刪掉，無法復原。</p><Form action={closeAccount} submit="永久刪除帳號" danger><Field label="輸入「刪除帳號」確認"><input name="confirm" autoComplete="off" required /></Field><Field label="驗證碼"><input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} required /></Field></Form></details></Page>;
+}

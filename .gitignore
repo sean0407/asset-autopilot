@@ -1,0 +1,16 @@
+node_modules/
+.next/
+.env*
+!.env.example
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+test-results/
+.DS_Store
+.open-next/
+.wrangler/
+.dev.vars
+public/cmaps/
+.scratch/
+prototype-v1/
