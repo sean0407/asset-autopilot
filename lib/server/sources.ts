@@ -226,7 +226,7 @@ export async function checkFreshness(tx: Tx, userId: string, now: Date) {
   for (const s of (await tx.query("select * from app.sources where status in ('active','broken')")).rows) {
     if (s.status === "broken") { await noticeOutage(tx, userId, s.id, now); continue; }
     const since: Date = s.last_success_at ?? s.created_at;
-    if (+now - +since > s.stale_after_minutes * MINUTE) await queueNotice(tx, userId, "source_down", `down:${s.id}:${since.toISOString()}`, `${s.label} 已經 ${Math.floor((+now - +since) / DAY)} 天沒有新資料，數字可能不是最新的。\n請打開系統的「資料來源」，按步驟測試一次。`);
+    if (+now - +since > s.stale_after_minutes * MINUTE) await queueNotice(tx, userId, "source_down", `down:${s.id}:${since.toISOString()}`, `${s.label} 已經 ${Math.floor((+now - +since) / DAY)} 天沒有新資料，數字可能不是最新的。\n請打開系統的「來源」，按步驟測試一次。`);
     if (s.credential_expires_at && +s.credential_expires_at - +now < 14 * DAY) await queueNotice(tx, userId, "security", `expiry:${s.id}:${s.credential_expires_at.toISOString()}`, `${s.label} 的金鑰快到期了。\n請到原平台延長，或換一把新的唯讀金鑰。`);
   }
 }

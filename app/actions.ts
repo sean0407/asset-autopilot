@@ -105,7 +105,7 @@ export async function createPushSource(_: State, f: FormData): Promise<State> {
 }
 
 // ---------- 帳戶 ----------
-export async function createAccount(_: State, f: FormData): Promise<State> { const who = await requireOwner(), r = await addManual(who, Object.fromEntries(f)); if (!r.ok) return { message: r.message }; await refresh(who); revalidatePath("/", "layout"); redirect(`/accounts/${r.id}`); }
+export async function createAccount(_: State, f: FormData): Promise<State> { const who = await requireOwner(), r = await addManual(who, Object.fromEntries(f)); if (!r.ok) return { message: r.message }; await refresh(who); revalidatePath("/", "layout"); redirect(`/accounts/${r.id}?new=1`); }
 export async function correctBalance(_: State, f: FormData): Promise<State> { const r = await correct(await requireOwner(), idOf(f), str(f, "amount")); revalidatePath("/", "layout"); return r.ok ? { ok: true, message: "已校正，之後從這個數字往下算。" } : { message: r.message }; }
 export async function renameAccount(_: State, f: FormData): Promise<State> { const ok = await rename(await requireOwner(), idOf(f), str(f, "name")); revalidatePath("/", "layout"); return ok ? { ok: true, message: "名稱改好了。" } : { message: "名稱要 1 到 40 個字" }; }
 export async function archiveAccount(_: State, f: FormData): Promise<State> { const who = await requireOwner(); if (str(f, "confirm").trim() !== "封存") return { message: "請輸入「封存」兩個字" }; await archive(who, idOf(f)); revalidatePath("/", "layout"); redirect("/accounts"); }

@@ -91,7 +91,7 @@ export const snaptradeConnector: Connector = {
   async permission(c, ctx) {
     const list = arr(await snap(ctx, c, "/authorizations"), "授權"), types = list.map((a) => String(a.type)), evidence = { source: "SnapTrade authorizations", types };
     if (!list.length) throw new ConnectorError("config", "還沒有連接券商", "先到 SnapTrade 後台連接 Schwab。");
-    return types.every((t) => t === "read") ? { state: "read_only", evidence } : { state: "rejected", evidence, reason: "SnapTrade 的連線開了「交易」，所以沒有接上，金鑰也沒有保存。請刪掉那個連線，改用 read 重新連接。" };
+    return types.every((t) => t === "read") ? { state: "read_only", evidence } : { state: "rejected", evidence, reason: "SnapTrade 的連線開了「交易」，所以沒有連接，金鑰也沒有保存。請刪掉那個連線，改用 read 重新連接。" };
   },
   async fetch(c, ctx) {
     const auth = arr(await snap(ctx, c, "/authorizations"), "授權");

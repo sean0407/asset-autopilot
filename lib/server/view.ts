@@ -1,12 +1,13 @@
 import "server-only";
 import { formatMoney, type Dec } from "../domain/money";
 import { DAY, MINUTE, addMonths, describeAge, taipeiDate } from "../domain/time";
-import { explainChange, netWorth, planCash, type Book, type CashPlan, type Change, type NetWorth, type Valued } from "../domain/value";
+import { explainChange, netWorth, planCash, type AccountKind, type Book, type CashPlan, type Change, type NetWorth, type Valued } from "../domain/value";
 import { loadBook, loadDues } from "./book";
 import type { Tx } from "./db";
 import type { QuestionDetail } from "./ledger";
 
 export const COST_LIMIT = 3000;
+export const GROUPS: [string, AccountKind[]][] = [["銀行與現金", ["bank", "cash"]], ["股票與基金", ["brokerage"]], ["加密貨幣", ["exchange", "wallet"]], ["房產", ["property"]], ["要還的錢", ["card", "loan"]]];
 export interface Question { id: string; kind: string; detail: QuestionDetail; urgent: boolean }
 export interface SourceRow { id: string; connector: string; label: string; status: string; permission: string; permission_evidence: Record<string, unknown> | null; last_success_at: Date | null; last_error_code: string | null; last_error_help: string | null; stale_after_minutes: number; created_at: Date }
 export interface Home { now: Date; net: NetWorth; change: Change | null; plan: CashPlan; questions: Question[]; urgent: Question[]; broken: SourceRow[]; stale: Valued[]; sources: SourceRow[]; unread: number; costTotal: number; book: Book }
@@ -35,7 +36,7 @@ const tw = (d: Dec, signed = false) => formatMoney(d, "TWD", signed);
 export function headline(h: Home): string {
   const bad = h.broken.length + h.urgent.length + h.plan.shortfalls.length;
   if (bad) return `有 ${bad} 件事需要你處理`;
-  if (!h.net.accounts.length) return "先接上第一個帳戶";
+  if (!h.net.accounts.length) return "先連接第一個帳戶";
   if (h.net.missing.length) return "有些資產還算不出價值";
   if (h.stale.length) return `有 ${h.stale.length} 個帳戶的數字過期了`;
   if (h.unread) return `有 ${h.unread} 則內容還沒入帳`;
@@ -44,7 +45,7 @@ export function headline(h: Home): string {
 }
 /** 變化的最大原因，一句話 */
 export function mainReason(c: Change): string {
-  const list: [string, Dec][] = [["行情漲跌", c.market], ["匯率變動", c.fx], ["收入", c.income], ["花費", c.spending], ["新接上的帳戶", c.added], ["貸款本金減少", c.loan], ["還沒找到原因的差額", c.unexplained]];
+  const list: [string, Dec][] = [["行情漲跌", c.market], ["匯率變動", c.fx], ["收入", c.income], ["花費", c.spending], ["新加入的帳戶", c.added], ["貸款本金減少", c.loan], ["還沒找到原因的差額", c.unexplained]];
   const top = list.sort((a, b) => b[1].abs().cmp(a[1].abs()))[0]!;
   return top[1].abs().lt(1) ? "幾乎沒有變化" : `主要是${top[0]}`;
 }

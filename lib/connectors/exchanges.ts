@@ -34,7 +34,7 @@ class Bag {
       holdings: [...all.filter(([s]) => !fiat.includes(s)).map(([symbol, q]) => ({ symbol, quantity: q.toFixed(), price: "1", currency: symbol })), ...this.extra] }] };
   }
 }
-const rejected = (evidence: Rec, what: string[]): Permission => ({ state: "rejected", evidence, reason: `這把金鑰開了「${what.join("、")}」，所以沒有接上，金鑰也沒有保存。請到平台只留「讀取」，再重新貼上。` });
+const rejected = (evidence: Rec, what: string[]): Permission => ({ state: "rejected", evidence, reason: `這把金鑰開了「${what.join("、")}」，所以沒有連接，金鑰也沒有保存。請到平台只留「讀取」，再重新貼上。` });
 
 // ---------- Binance ----------
 async function binance(ctx: Context, c: Creds, method: "GET" | "POST", path: string, params: Record<string, string> = {}) {

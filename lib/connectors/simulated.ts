@@ -7,7 +7,7 @@ export const simulatedBank: Connector = {
   async permission(c, ctx) {
     const s = (await getJson(ctx, "https://bank.example/consents", { headers: { authorization: `Bearer ${c.token}` } })) as { scopes: string[] };
     const bad = s.scopes.filter((x) => x !== "accounts.read");
-    return bad.length ? { state: "rejected", evidence: { scopes: s.scopes }, reason: `這個授權開了「${bad.join("、")}」，所以沒有接上。` } : { state: "read_only", evidence: { scopes: s.scopes } };
+    return bad.length ? { state: "rejected", evidence: { scopes: s.scopes }, reason: `這個授權開了「${bad.join("、")}」，所以沒有連接。` } : { state: "read_only", evidence: { scopes: s.scopes } };
   },
   async fetch(c, ctx) {
     const b = (await getJson(ctx, "https://bank.example/accounts", { headers: { authorization: `Bearer ${c.token}` } })) as { iban: string; currency: string; balance: string }[];

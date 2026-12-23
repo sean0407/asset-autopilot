@@ -1,4 +1,5 @@
 import { type Dec, sum, zero } from "./money";
+import { DAY, endOfDay, taipeiDate } from "./time";
 
 export type AccountKind = "bank" | "card" | "brokerage" | "exchange" | "wallet" | "cash" | "property" | "loan";
 export type ValueKind = "live" | "estimated" | "statement" | "rule" | "manual";
@@ -60,6 +61,28 @@ export interface NetWorth { twd: Dec; accounts: Valued[]; missing: { account: st
 export function netWorth(book: Book, at: Date): NetWorth {
   const accounts = book.accounts.map((a) => valueAccount(book, a, at));
   return { twd: sum(accounts.map((a) => a.twd)), accounts, missing: accounts.flatMap((a) => a.missing.map((what) => ({ account: a.account.name, what }))) };
+}
+
+/** absent：現在有、但那天還沒有資料的帳戶數。twd 是 null 代表那天缺價格或匯率，不能拿來比較 */
+export interface Point { at: Date; twd: Dec | null; absent: number }
+/** 每天結束時的淨資產，最後一點是現在。先依帳戶分好資料再算，避免每一天都重找整本帳 */
+export function trend(book: Book, now: Date, days: number): Point[] {
+  const own = <T extends { accountId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) { const l = m.get(r.accountId); if (l) l.push(r); else m.set(r.accountId, [r]); } return m; };
+  const b = own(book.balances), h = own(book.holdings), t = own(book.txns);
+  const mine = book.accounts.map((account) => {
+    const part = { balances: b.get(account.id) ?? [], holdings: h.get(account.id) ?? [], txns: t.get(account.id) ?? [] }, used = new Set([...part.balances, ...part.holdings, ...part.txns].map((x) => x.currency));
+    const small: Book = { ...part, accounts: [account], rates: book.rates.filter((r) => used.has(r.symbol)) }, today = valueAccount(small, account, now);
+    return { account, small, known: !!today.asOf, holes: new Set(today.parts.filter((p) => !p.twd).map((p) => p.key)) };
+  });
+  return Array.from({ length: days + 1 }, (_, i) => {
+    const at = i === days ? now : endOfDay(taipeiDate(new Date(+now - (days - i) * DAY))); let twd: Dec | null = zero(), absent = 0, seen = false;
+    for (const m of mine) {
+      const v = valueAccount(m.small, m.account, at); if (!v.asOf) { if (m.known) absent++; continue; } seen = true;
+      // 現在就算不出價格的部分，每一天都不算；只有那天才缺的，整天留空
+      for (const p of v.parts) if (!m.holes.has(p.key)) twd = twd && p.twd ? twd.plus(p.twd) : null;
+    }
+    return { at, twd: seen ? twd : null, absent };
+  });
 }
 
 export interface Change { total: Dec; spending: Dec; income: Dec; market: Dec; fx: Dec; added: Dec; loan: Dec; unexplained: Dec; /** 兩邊時間點有一邊估不出價值的帳戶，沒有放進比較 */ incomplete: string[] }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { D, dec, formatMoney, parseAmount } from "@/lib/domain/money";
 import { matchTransaction, matchTransfer, type Known } from "@/lib/domain/match";
-import { explainChange, netWorth, planCash, type Account, type Book } from "@/lib/domain/value";
+import { explainChange, netWorth, planCash, trend, type Account, type Book } from "@/lib/domain/value";
 import { amortize, loanOn } from "@/lib/domain/loan";
 import { addMonths, fromTaipei, taipeiDate } from "@/lib/domain/time";
 
@@ -118,3 +118,14 @@ it("貸款攤還歸零，月底日期正確", () => {
   expect(amortize({ principal: "1000", annualRate: "0", months: 3, firstPayment: "2026-01-01" }).map((i) => i.payment.toString())).toEqual(["333", "333", "334"]);
 });
 it("日期", () => { expect(fromTaipei(2026, 2, 30)).toBeNull(); expect(addMonths("2026-12-31", 2)).toBe("2027-02-28"); expect(taipeiDate(new Date("2026-12-22T16:30:00Z"))).toBe("2026-12-23"); });
+
+describe("走勢", () => {
+  const now = new Date("2026-12-23T10:00:00+08:00"), ago = (d: number) => new Date(+now - d * 86_400_000), acct = (id: string, kind: "bank" | "brokerage") => ({ id, name: id, kind, currency: "TWD", valueKind: "live" as const, sourceId: null });
+  const base = (): Book => ({ accounts: [acct("a", "bank"), acct("b", "brokerage")], txns: [{ id: "t", accountId: "a", at: ago(5), amount: dec("-100"), currency: "TWD", kind: "expense", status: "confirmed", transferId: null }], rates: [{ symbol: "USD", asOf: ago(40), twd: dec("30") }, { symbol: "USD", asOf: ago(3), twd: dec("32") }],
+    balances: [{ accountId: "a", asOf: ago(35), amount: dec("1000"), currency: "TWD", anchor: true }], holdings: [20, 10, 2].map((d) => ({ accountId: "b", asOf: ago(d), symbol: "VTI", quantity: dec("1"), price: dec("10"), currency: "USD" })) });
+  it("每一點都和逐日計算淨資產相同", () => { const b = base(); for (const p of trend(b, now, 30)) expect(p.twd!.toString()).toBe(netWorth(b, p.at).twd.toString()); expect(trend(b, now, 30)).toHaveLength(31); expect(trend(b, now, 30).at(-1)!.at).toEqual(now); });
+  it("後來才加的帳戶會標出來，不假裝當時就有", () => { const t = trend(base(), now, 30); expect(t[0]!.absent).toBe(1); expect(t.at(-1)!.absent).toBe(0); });
+  it("只有那天缺價格就留空；現在也缺的部分每天都不算", () => { const b = base(); b.holdings[1]!.price = null; const t = trend(b, now, 30); expect(t[25]!.twd).toBeNull(); expect(t.at(-1)!.twd!.toString()).toBe("1220"); b.holdings[2]!.price = null; expect(trend(b, now, 30)[25]!.twd!.toString()).toBe("900"); });
+  it("完全沒有資料的日子是空的", () => { const b = base(); b.balances = []; b.txns = []; expect(trend(b, now, 30)[0]!.twd).toBeNull(); });
+  it("大量資料也算得快", () => { const b = base(); b.accounts = Array.from({ length: 30 }, (_, i) => acct(`x${i}`, i % 2 ? "bank" : "brokerage")); b.balances = b.accounts.flatMap((a) => Array.from({ length: 38 }, (_, d) => ({ accountId: a.id, asOf: ago(d), amount: dec("1000"), currency: "USD", anchor: true }))); b.rates = Array.from({ length: 40 }, (_, d) => ({ symbol: "USD", asOf: ago(d), twd: dec("32") })); trend(b, now, 30); const t0 = performance.now(); trend(b, now, 30); console.log("30 個帳戶走勢", (performance.now() - t0).toFixed(1), "ms"); expect(trend(b, now, 30).at(-1)!.twd!.toString()).toBe("960000"); });
+});
