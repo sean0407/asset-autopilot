@@ -23,7 +23,7 @@ export async function loadBook(tx: Tx, now: Date, days = 40): Promise<Book> {
     accounts: all.filter((x) => !x.until).map((x) => x.account), closed: all.flatMap((x) => (x.until ? [{ account: x.account, until: x.until }] : [])),
     balances: balances.rows.map((r) => ({ accountId: r.account_id, asOf: r.as_of, amount: dec(r.amount), currency: r.currency, anchor: r.is_anchor })),
     holdings: holdings.rows.map((r) => ({ accountId: r.account_id, asOf: r.as_of, symbol: r.symbol, quantity: dec(r.quantity), price: r.price === null ? null : dec(r.price), currency: r.currency })),
-    txns: txns.rows.map((r) => ({ id: r.id, accountId: r.account_id, at: r.occurred_at, amount: dec(r.amount), currency: r.currency, kind: r.kind, status: r.status, transferId: r.transfer_id })),
+    txns: txns.rows.map((r) => ({ id: r.id, accountId: r.account_id, at: r.occurred_at, amount: dec(r.amount), currency: r.currency, kind: r.kind, status: r.status, transferId: r.transfer_id, merchant: r.merchant })),
     rates: rates.rows.map((r) => ({ symbol: r.symbol, asOf: r.as_of, twd: dec(r.twd) })),
   };
 }

@@ -34,8 +34,10 @@ const due = (label, d, amount, pay, k) => q("insert into app.dues(user_id,label,
 await due("中國信託信用卡帳款", 6, 42_180, cathay, "d1"); await due("玉山信用卡帳款", 11, 15_730, esun, "d2"); await due("房貸", 17, 24_800, cathay, "d3"); await due("手機費", 20, 799, calm ? richart : null, "d4");
 if (!calm) {
   const ask = (kind, subject, urgent, detail) => q("insert into app.questions(user_id,kind,subject,urgent,detail) values ($1,$2,$3,$4,$5)", [uid, kind, subject, urgent, detail]);
-  await ask("suspicious", "demo1", true, { prompt: "這筆刷卡是你刷的嗎？", context: "中國信託信用卡 1234，今天 03:12，STEAMGAMES.COM US$389.00。你之前沒有在這家店消費過。", now: "目前還沒算進支出。", options: [{ key: "mine", label: "是我刷的", result: "已記入支出。" }, { key: "not_mine", label: "不是我刷的", result: "沒有記入，請聯絡銀行。" }] });
-  await ask("duplicate", "demo2", false, { prompt: "這是同一筆消費嗎？", context: "NT$1,286，iPhone 通知和 Email 帳單都有一筆，都是全聯福利中心。", now: "目前先算一筆。", options: [{ key: "same", label: "同一筆", result: "只算一筆。" }, { key: "different", label: "兩筆不同消費", result: "兩筆都記入了。" }] });
+  const shady = (await q("insert into app.transactions(user_id,account_id,occurred_at,amount,currency,merchant,kind,status) values ($1,$2,$3,-389,'USD','STEAMGAMES.COM','expense','held') returning id", [uid, card, ago(0.7)]))[0].id;
+  const twice = []; for (const [d, s] of [[1.2, "confirmed"], [1.1, "held"]]) twice.push((await txn(card, d, -1286, "全聯福利中心", "expense", s))[0].id);
+  await ask("suspicious", "demo1", true, { txnId: shady, prompt: "這筆刷卡是你刷的嗎？", context: "中國信託信用卡 1234，今天 03:12，STEAMGAMES.COM US$389.00。你之前沒有在這家店消費過。", now: "目前還沒算進支出。", options: [{ key: "mine", label: "是我刷的", result: "已記入支出。" }, { key: "not_mine", label: "不是我刷的", result: "沒有記入，請聯絡銀行。" }] });
+  await ask("duplicate", "demo2", false, { txnId: twice[1], otherId: twice[0], prompt: "這是同一筆消費嗎？", context: "NT$1,286，iPhone 通知和 Email 帳單都有一筆，都是全聯福利中心。", now: "目前先算一筆。", options: [{ key: "same", label: "同一筆", result: "只算一筆。" }, { key: "different", label: "兩筆不同消費", result: "兩筆都記入了。" }] });
 }
 for (const [k, d, b] of [["weekly", 2, "淨資產比上週多 NT$38,200，主要是行情漲跌。\n30 天內要付 NT$83,509，依推算都夠付。\n沒有需要你處理的事。"], ["weekly", 9, "淨資產比上週少 NT$21,460，主要是花費。\n30 天內要付 NT$61,240，依推算都夠付。"]]) await q("insert into app.notifications(user_id,kind,dedupe,body,created_at) values ($1,$2,$3,$4,$5)", [uid, k, `demo${d}`, b, ago(d)]);
 await q("commit"); await db.end(); console.log("示範資料放好了");

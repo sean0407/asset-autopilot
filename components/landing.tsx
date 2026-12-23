@@ -6,7 +6,7 @@ import { SITE } from "@/lib/site";
 // 示範用的假資料，畫面上有標明
 const NT = (n: number) => `${n < 0 ? "−" : ""}NT$${Math.abs(n).toLocaleString("en-US")}`, NOW = 8_659_400;
 const values = Array.from({ length: 31 }, (_, i) => { const d = 30 - i; return d === 0 ? NOW : Math.round((NOW - d * 2600 - 24_000 * Math.sin(d * 0.52) - 11_000 * Math.sin(d * 1.31)) / 10) * 10; });
-const points = values.map((v, i) => ({ day: `${30 - i} 天前`, v, money: NT(v), diff: NT(v - NOW) })), week = NOW - values[23]!;
+const points = values.map((v, i) => ({ day: `${30 - i} 天前`, v, money: NT(v), diff: `${v < NOW ? "+" : ""}${NT(NOW - v)}` })), week = NOW - values[23]!;
 const SOURCES = [["國泰世華、中國信託、玉山、台新、台北富邦", "刷卡通知或帳單", "收到就更新"], ["Binance、OKX、Bybit、MAX、BitoPro", "唯讀金鑰", "每天"], ["Bitcoin、Ethereum 與相容鏈、Solana、Tron 錢包", "公開地址", "每天"], ["Interactive Brokers、Charles Schwab", "唯讀授權", "每天"], ["永豐金證券", "在你的 Mac 上執行的小程式", "每天，Mac 要開著"], ["富邦證券、國泰證券、Firstrade", "自己貼上持股", "你更新時"], ["現金、房產、貸款", "自己填", "貸款照攤還表更新"]] as const;
 const FAQ = [["會不會看得到我的網銀密碼？", "不會。系統沒有地方可以輸入網銀密碼，也不收助記詞和私鑰。"], ["銀行餘額是即時的嗎？", "不是。台灣的銀行不開放即時餘額，所以由帳單或通知裡的餘額，加上之後的進出推算，畫面會標「推算值」。下一份帳單進來時會自動校正。"], ["可以從這裡轉帳或下單嗎？", "不行，系統沒有這些功能。能提款或交易的交易所金鑰，檢查到就會拒絕。"], ["要多少錢？", "目前是邀請制測試版，不收費。之後如果收費，會先公布價格。"], ["不想用了怎麼辦？", "在設定裡可以匯出全部資料，再刪除資料或整個帳號。"]] as const;
 

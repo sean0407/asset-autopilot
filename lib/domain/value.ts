@@ -6,7 +6,7 @@ export type ValueKind = "live" | "estimated" | "statement" | "rule" | "manual";
 export interface Account { id: string; name: string; kind: AccountKind; currency: string; valueKind: ValueKind; sourceId: string | null }
 export interface Balance { accountId: string; asOf: Date; amount: Dec; currency: string; anchor: boolean }
 export interface Holding { accountId: string; asOf: Date; symbol: string; quantity: Dec; price: Dec | null; currency: string }
-export interface Txn { id: string; accountId: string; at: Date; amount: Dec; currency: string; kind: string; status: string; transferId: string | null }
+export interface Txn { id: string; accountId: string; at: Date; amount: Dec; currency: string; kind: string; status: string; transferId: string | null; /** 只給畫面用 */ merchant?: string }
 export interface Rate { symbol: string; asOf: Date; twd: Dec }
 export interface Book { accounts: Account[]; balances: Balance[]; holdings: Holding[]; txns: Txn[]; rates: Rate[]; /** 最近才封存或在來源端消失的帳戶。只給走勢用，不算進現在 */ closed?: { account: Account; until: Date }[] }
 
@@ -67,19 +67,24 @@ export function netWorth(book: Book, at: Date): NetWorth {
 export interface Point { at: Date; twd: Dec | null; absent: number; closed: number }
 /** 多久沒有新資料就算過期（天）。總覽的過期提示和走勢用同一套 */
 export const STALE_DAYS: Record<ValueKind, number> = { live: 5, estimated: 40, statement: 40, manual: 100, rule: 40 }, STALE_RATE = 7;
+const sumOf = (parts: Part[]) => sum(parts.map((p) => p.twd ?? zero()));
 const old = (from: Date, at: Date, days: number) => +at - +from > days * DAY;
 /**
  * 每天結束時的淨資產，最後一點是現在。週末沒有新價格，所以沿用最近一次；沿用到過期就留空。
  * 主機一次請求只有 10 毫秒，所以每天只把那天用得到的匯率和快照交給 valueAccount。
  */
-export function trend(book: Book, now: Date, days: number): Point[] {
+export const trend = (book: Book, now: Date, days: number): Point[] => history(book, now, days).points;
+/** 一個帳戶每一天的價值。gap：那天缺價格、缺匯率或沿用太久，不能拿來用；none：那天還沒有資料，或已經封存 */
+export interface Track { account: Account; until: Date | null; days: ({ state: "ok"; value: Valued } | { state: "gap" | "none" })[] }
+export interface History { points: Point[]; tracks: Track[] }
+export function history(book: Book, now: Date, days: number): History {
   const own = <T extends { accountId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) { const l = m.get(r.accountId); if (l) l.push(r); else m.set(r.accountId, [r]); } return m; };
   const at = Array.from({ length: days + 1 }, (_, i) => (i === days ? now : endOfDay(taipeiDate(new Date(+now - (days - i) * DAY)))));
   // 每一天各幣別最新的匯率
   const sorted = [...book.rates].sort((x, y) => +x.asOf - +y.asOf), current = new Map<string, Rate>(); let k = 0;
   const rates = at.map((t) => { for (; k < sorted.length && sorted[k]!.asOf <= t; k++) current.set(sorted[k]!.symbol, sorted[k]!); return [...current.values()]; });
   const b = own(book.balances), h = own(book.holdings), t = own(book.txns);
-  const total = at.map(() => ({ twd: zero() as Dec | null, absent: 0, closed: 0, seen: false }));
+  const total = at.map(() => ({ twd: zero() as Dec | null, absent: 0, closed: 0, seen: false })), tracks: Track[] = [];
   for (const { account, until } of [...book.accounts.map((account) => ({ account, until: null })), ...(book.closed ?? [])]) {
     const last = until ? at.findLastIndex((x) => x < until) : days; if (last < 0) continue;
     const balances = (b.get(account.id) ?? []).filter((x) => x.anchor), holdings = h.get(account.id) ?? [], txns = t.get(account.id) ?? [], market = MARKET.includes(account.kind);
@@ -92,28 +97,35 @@ export function trend(book: Book, now: Date, days: number): Point[] {
     const priced = new Set(until ? each.flatMap((v) => v.parts.filter((p) => p.twd).map((p) => p.key)) : []), holes = new Set((until ? each.flatMap((v) => v.parts) : end.parts).filter((p) => !p.twd && !priced.has(p.key)).map((p) => p.key));
     // 最後停在舊資料的那一段另外有提示，總額照算；中途斷掉又恢復的，過期後留空
     const lastRate = new Map(end.parts.map((p) => [p.key, +(p.rateAt ?? 0)]));
-    each.forEach((v, d) => {
-      const sum = total[d]!; if (!v.asOf) { if (end.asOf && !until) sum.absent++; return; } sum.seen = true; if (until) sum.closed++;
-      if (+v.asOf !== +end.asOf! && old(v.asOf, at[d]!, limit)) sum.twd = null;
-      for (const p of v.parts) if (!holes.has(p.key)) sum.twd = sum.twd && p.twd && (!p.rateAt || p.native.isZero() || lastRate.get(p.key) === +p.rateAt || !old(p.rateAt, at[d]!, STALE_RATE)) ? sum.twd.plus(p.twd) : null;
+    const line: Track["days"] = each.map((v, d) => {
+      const sum = total[d]!; if (!v.asOf) { if (end.asOf && !until) sum.absent++; return { state: "none" }; } sum.seen = true; if (until) sum.closed++;
+      const fresh = (p: Part) => !p.rateAt || p.native.isZero() || lastRate.get(p.key) === +p.rateAt || !old(p.rateAt, at[d]!, STALE_RATE);
+      const good = (+v.asOf === +end.asOf! || !old(v.asOf, at[d]!, limit)) && v.parts.every((p) => holes.has(p.key) || (p.twd !== null && fresh(p)));
+      const parts = holes.size ? v.parts.filter((p) => !holes.has(p.key)) : v.parts, twd = holes.size ? sumOf(parts) : v.twd;
+      sum.twd = good && sum.twd ? sum.twd.plus(twd) : null;
+      return good ? { state: "ok", value: { ...v, parts, twd } } : { state: "gap" };
     });
+    while (line.length <= days) line.push({ state: "none" });
+    tracks.push({ account, until, days: line });
   }
-  return total.map((x, d) => ({ at: at[d]!, twd: x.seen ? x.twd : null, absent: x.absent, closed: x.closed }));
+  return { tracks, points: total.map((x, d) => ({ at: at[d]!, twd: x.seen ? x.twd : null, absent: x.absent, closed: x.closed })) };
 }
 
-export interface Change { total: Dec; spending: Dec; income: Dec; market: Dec; fx: Dec; added: Dec; loan: Dec; unexplained: Dec; /** 兩邊時間點有一邊估不出價值的帳戶，沒有放進比較 */ incomplete: string[] }
+export type Cause = "spending" | "income" | "market" | "fx" | "added" | "loan" | "unexplained";
+export interface Change { total: Dec; spending: Dec; income: Dec; market: Dec; fx: Dec; added: Dec; loan: Dec; unexplained: Dec; /** 兩邊時間點有一邊估不出價值的帳戶，沒有放進比較 */ incomplete: string[]; /** 每一項由哪些帳戶組成，相加等於那一項 */ by: Record<Cause, { id: string; name: string; twd: Dec }[]> }
 /** 變化原因。各項相加一定等於總變化；說不出原因的部分獨立列出，不併進別項。 */
 export function explainChange(book: Book, from: Date, to: Date): Change {
-  const c: Change = { total: zero(), spending: zero(), income: zero(), market: zero(), fx: zero(), added: zero(), loan: zero(), unexplained: zero(), incomplete: [] };
+  const c: Change = { total: zero(), spending: zero(), income: zero(), market: zero(), fx: zero(), added: zero(), loan: zero(), unexplained: zero(), incomplete: [], by: { spending: [], income: [], market: [], fx: [], added: [], loan: [], unexplained: [] } };
   const inTransit = new Map<string, Dec>();
   for (const account of book.accounts) {
     const a = valueAccount(book, account, from), b = valueAccount(book, account, to);
+    const add = (k: Cause, v: Dec) => { c[k] = c[k].plus(v); if (v.isZero()) return; const own = c.by[k].at(-1); if (own?.id === account.id) own.twd = own.twd.plus(v); else c.by[k].push({ id: account.id, name: account.name, twd: v }); };
     // 上週有價格、這週沒有（或反過來），差額是缺資料，不是漲跌
     const holes = (x: Valued) => x.parts.filter((p) => p.twd === null).map((p) => p.key), ha = holes(a), hb = holes(b);
     if (ha.some((k) => !hb.includes(k)) || hb.some((k) => !ha.includes(k))) { c.incomplete.push(account.name); continue; }
     const delta = b.twd.minus(a.twd);
     c.total = c.total.plus(delta);
-    if (!a.asOf && b.asOf) { c.added = c.added.plus(delta); continue; } // 期間內才接上的帳戶，不是賺來的
+    if (!a.asOf && b.asOf) { add("added", delta); continue; } // 期間內才接上的帳戶，不是賺來的
     let fx = zero();
     for (const p of a.parts) {
       if (p.currency === "TWD" || p.twd === null) continue;
@@ -128,22 +140,22 @@ export function explainChange(book: Book, from: Date, to: Date): Change {
       if (t.accountId !== account.id || t.status !== "confirmed" || t.at <= from || t.at > to) continue;
       const r = rateAt(book.rates, t.currency, to); if (!r) continue;
       const v = t.amount.times(r.twd);
-      if (["expense", "fee", "refund"].includes(t.kind)) { c.spending = c.spending.plus(v); flows = flows.plus(v); }
-      else if (["income", "dividend"].includes(t.kind)) { c.income = c.income.plus(v); flows = flows.plus(v); }
+      if (["expense", "fee", "refund"].includes(t.kind)) { add("spending", v); flows = flows.plus(v); }
+      else if (["income", "dividend"].includes(t.kind)) { add("income", v); flows = flows.plus(v); }
       else if (["transfer", "card_payment"].includes(t.kind)) {
         flows = flows.plus(v);
-        if (t.transferId) inTransit.set(t.transferId, (inTransit.get(t.transferId) ?? zero()).plus(v)); else c.unexplained = c.unexplained.plus(v);
+        if (t.transferId) inTransit.set(t.transferId, (inTransit.get(t.transferId) ?? zero()).plus(v)); else add("unexplained", v);
       }
     }
     const rest = delta.minus(flows);
     if (market) {
-      if (isCrypto) c.market = c.market.plus(rest);
-      else { c.fx = c.fx.plus(fx); c.market = c.market.plus(rest.minus(fx)); }
-    } else if (account.kind === "loan") c.loan = c.loan.plus(rest);
-    else if (account.kind === "property") c.market = c.market.plus(rest);
-    else { c.fx = c.fx.plus(fx); c.unexplained = c.unexplained.plus(rest.minus(fx)); }
+      if (isCrypto) add("market", rest);
+      else { add("fx", fx); add("market", rest.minus(fx)); }
+    } else if (account.kind === "loan") add("loan", rest);
+    else if (account.kind === "property") add("market", rest);
+    else { add("fx", fx); add("unexplained", rest.minus(fx)); }
   }
-  for (const v of inTransit.values()) c.unexplained = c.unexplained.plus(v); // 一出一進相抵為 0；跨期或手續費會留在這裡
+  for (const v of inTransit.values()) if (!v.isZero()) { c.unexplained = c.unexplained.plus(v); c.by.unexplained.push({ id: "", name: "還沒配對完的轉帳", twd: v }); } // 一出一進相抵為 0；跨期或手續費會留在這裡
   return c;
 }
 

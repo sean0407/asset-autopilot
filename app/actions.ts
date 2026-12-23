@@ -84,7 +84,7 @@ export async function answerQuestion(f: FormData) {
   const who = await requireOwner(), id = idOf(f), key = str(f, "key"), r = await asUser(who, (tx) => answer(tx, who.userId, id, key, new Date()));
   revalidatePath("/", "layout"); redirect(str(f, "from") === "home" ? (key === "not_mine" ? "/ask?call=1" : `/?done=${id}`) : `/ask${r ? `?done=${id}` : ""}`);
 }
-export async function undoQuestion(f: FormData) { const who = await requireOwner(), id = idOf(f); const ok = await asUser(who, (tx) => undoAnswer(tx, who.userId, id, new Date())); revalidatePath("/", "layout"); redirect(ok ? "/ask" : "/ask?kept=1"); }
+export async function undoQuestion(f: FormData) { const who = await requireOwner(), id = idOf(f); const ok = await asUser(who, (tx) => undoAnswer(tx, who.userId, id, new Date())); revalidatePath("/", "layout"); redirect(!ok ? "/ask?kept=1" : str(f, "from") === "home" ? "/" : "/ask"); }
 
 // ---------- 來源 ----------
 const refresh = async (who: Awaited<ReturnType<typeof requireOwner>>) => { try { await updateRates(who); } catch { /* 畫面會標示缺匯率 */ } };
@@ -109,7 +109,7 @@ export async function createAccount(_: State, f: FormData): Promise<State> { con
 export async function correctBalance(_: State, f: FormData): Promise<State> { const r = await correct(await requireOwner(), idOf(f), str(f, "amount")); revalidatePath("/", "layout"); return r.ok ? { ok: true, message: "已校正，之後從這個數字往下算。" } : { message: r.message }; }
 export async function renameAccount(_: State, f: FormData): Promise<State> { const ok = await rename(await requireOwner(), idOf(f), str(f, "name")); revalidatePath("/", "layout"); return ok ? { ok: true, message: "名稱改好了。" } : { message: "名稱要 1 到 40 個字" }; }
 export async function archiveAccount(_: State, f: FormData): Promise<State> { const who = await requireOwner(); if (str(f, "confirm").trim() !== "封存") return { message: "請輸入「封存」兩個字" }; await archive(who, idOf(f)); revalidatePath("/", "layout"); redirect("/accounts"); }
-export async function choosePay(f: FormData) { const who = await requireOwner(), a = str(f, "account"); if (UUID.test(a)) await setPayFrom(who, idOf(f), a); revalidatePath("/"); redirect("/"); }
+export async function choosePay(f: FormData) { const who = await requireOwner(), a = str(f, "account"); if (UUID.test(a)) await setPayFrom(who, idOf(f), a); revalidatePath("/"); }
 
 // ---------- 匯入 ----------
 export async function uploadStatement(_: State, f: FormData): Promise<State> {
