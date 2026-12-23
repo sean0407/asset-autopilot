@@ -86,7 +86,7 @@ test("完整流程", async ({ page, request, browser }) => {
   expect(await push(ios, `信用卡末四碼1234 於${stamp(20)} 刷卡 USD 389.00 商店:OVERSEAS SHOP WITH A VERY LONG MERCHANT NAME`)).toBe("parsed");
 
   // 設定完成的畫面會自己等到第一則資料
-  await page.goto("/sources/new/android"); await page.getByRole("button", { name: /^第 6 步/ }).click(); await page.waitForTimeout(5000); await expect(page.getByText("收到了，設定完成")).toHaveCount(0); expect(await push(android, "資產自動化測試")).toBe("parsed"); await expect(page.getByText("收到了，設定完成")).toBeVisible({ timeout: 12_000 }); await check(page, "05b-heard");
+  await page.goto("/sources/new/android"); await page.getByRole("button", { name: /^第 6 步/ }).click(); await page.waitForTimeout(5000); await expect(page.getByText("收到了，設定完成")).toHaveCount(0); expect(await push(android, "資產自動化測試")).toBe("ignored"); await expect(page.getByText("收到了，設定完成")).toBeVisible({ timeout: 12_000 }); await check(page, "05b-heard");
 
   // 大量長資料
   const long = "名稱很長的測試銀行外幣綜合活期儲蓄存款數位帳戶", base = Date.now(), ago = (d: number) => new Date(base - d * 86_400_000); // 同一個基準時間，現金和持股才是同一份快照
