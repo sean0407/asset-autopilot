@@ -87,15 +87,16 @@ export function trend(book: Book, now: Date, days: number): Point[] {
     if (market) { const shot = (x: Date) => { let s = shots.get(+x); if (!s) shots.set(+x, (s = { balances: [], holdings: [] })); return s; }; for (const x of balances) shot(x.asOf).balances.push(x); for (const x of holdings) shot(x.asOf).holdings.push(x); }
     const times = [...shots.keys()].sort((x, y) => x - y);
     const value = (d: number) => { let part: { balances: Balance[]; holdings: Holding[] } = { balances, holdings }; if (market) { let n = -1; while (n + 1 < times.length && times[n + 1]! <= +at[d]!) n++; part = shots.get(times[n]!) ?? { balances: [], holdings: [] }; } return valueAccount({ accounts: [account], ...part, txns, rates: rates[d]! }, account, at[d]!); };
-    const today = value(last), holes = new Set(today.parts.filter((p) => !p.twd).map((p) => p.key)), limit = STALE_DAYS[account.valueKind];
-    const lapsed = !!today.asOf && old(today.asOf, at[last]!, limit), oldRate = new Set(today.parts.filter((p) => p.rateAt && old(p.rateAt, at[last]!, STALE_RATE)).map((p) => p.key));
-    for (let d = 0; d <= last; d++) {
-      const v = d === last ? today : value(d), sum = total[d]!; if (!v.asOf) { if (today.asOf && !until) sum.absent++; continue; } sum.seen = true; if (until) sum.closed++;
-      // 現在也過期的另外有提示，總額照算；只有那幾天斷掉的，留空
-      if (!lapsed && old(v.asOf, at[d]!, limit)) sum.twd = null;
-      // 現在就算不出價格的部分，每一天都不算；只有那天才缺的，整天留空
-      for (const p of v.parts) if (!holes.has(p.key)) sum.twd = sum.twd && p.twd && (!p.rateAt || p.native.isZero() || oldRate.has(p.key) || !old(p.rateAt, at[d]!, STALE_RATE)) ? sum.twd.plus(p.twd) : null;
-    }
+    const each = Array.from({ length: last + 1 }, (_, d) => value(d)), end = each[last]!, limit = STALE_DAYS[account.valueKind];
+    // 現在就算不出價格的部分，每一天都不算。封存的帳戶沒有「現在」，只略過從來沒有價格的
+    const priced = new Set(until ? each.flatMap((v) => v.parts.filter((p) => p.twd).map((p) => p.key)) : []), holes = new Set((until ? each.flatMap((v) => v.parts) : end.parts).filter((p) => !p.twd && !priced.has(p.key)).map((p) => p.key));
+    // 最後停在舊資料的那一段另外有提示，總額照算；中途斷掉又恢復的，過期後留空
+    const lastRate = new Map(end.parts.map((p) => [p.key, +(p.rateAt ?? 0)]));
+    each.forEach((v, d) => {
+      const sum = total[d]!; if (!v.asOf) { if (end.asOf && !until) sum.absent++; return; } sum.seen = true; if (until) sum.closed++;
+      if (+v.asOf !== +end.asOf! && old(v.asOf, at[d]!, limit)) sum.twd = null;
+      for (const p of v.parts) if (!holes.has(p.key)) sum.twd = sum.twd && p.twd && (!p.rateAt || p.native.isZero() || lastRate.get(p.key) === +p.rateAt || !old(p.rateAt, at[d]!, STALE_RATE)) ? sum.twd.plus(p.twd) : null;
+    });
   }
   return total.map((x, d) => ({ at: at[d]!, twd: x.seen ? x.twd : null, absent: x.absent, closed: x.closed }));
 }

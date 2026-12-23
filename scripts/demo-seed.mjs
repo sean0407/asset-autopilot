@@ -2,7 +2,7 @@
 // 用法：TEST_ADMIN_URL=postgresql://…@127.0.0.1… node scripts/demo-seed.mjs [空字串或 calm]
 import pg from "pg";
 const url = process.env.TEST_ADMIN_URL ?? "", calm = process.argv[2] === "calm";
-if (!URL.canParse(url) || !["127.0.0.1", "localhost"].includes(new URL(url).hostname)) { console.error("只能用在本機資料庫"); process.exit(1); }
+if (!URL.canParse(url) || !["127.0.0.1", "localhost"].includes(new URL(url).hostname) || new URL(url).search) { console.error("只能用在本機資料庫"); process.exit(1); }
 const db = new pg.Client({ connectionString: url }); await db.connect(); const q = async (s, v) => (await db.query(s, v)).rows;
 const uid = (await q("select id user_id from login.users where email='demo@test.invalid'"))[0]?.user_id; if (!uid) { console.error("先用 create-owner.mjs 建立 demo@test.invalid；只會動這個示範帳號"); process.exit(1); }
 await q("begin");

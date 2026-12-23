@@ -8,7 +8,7 @@ import { headline, loadHome } from "@/lib/server/view";
 import { addManual, applyRules } from "@/lib/server/manual";
 import { dec } from "@/lib/domain/money";
 import { matchTransaction, type Known } from "@/lib/domain/match";
-import { explainChange, netWorth, planCash, type Account, type Book } from "@/lib/domain/value";
+import { explainChange, netWorth, planCash, trend, type Account, type Book } from "@/lib/domain/value";
 import { parseNotification } from "@/lib/parsers/notification";
 import { parseDueDate, parseStatement } from "@/lib/parsers/statement";
 import type { BankId } from "@/lib/parsers/types";
@@ -292,6 +292,12 @@ describe("帳本", () => {
   it("帳單的應繳金額不被繳款提醒蓋掉", async () => {
     await bill(CARD("12/18 全聯 250", "250"), "2026-12-21T09:00"); await push("信用卡末四碼1234 帳單，本期應繳總額 NT$100，繳款截止日 01/08", "2026-12-28T09:00", "ctbc", "email");
     expect((await q("select amount::float a from app.dues")).map((d) => d.a)).toEqual([250]);
+  });
+  it("封存的帳戶只留在走勢裡，淨資產、可動用和變化原因都不算", async () => {
+    const keep = await mk("留著", "bank"), gone = await mk("封存", "bank"); for (const [id, n] of [[keep, "1000"], [gone, "500"]]) await q("insert into app.balances(user_id,account_id,as_of,amount,currency) values ($1,$2,$3,$4,'TWD')", [me, id, T("2026-12-01T09:00"), n]);
+    await q("update app.accounts set archived_at=$2, gone_at=$3 where id=$1", [gone, T("2026-12-20T09:00"), T("2026-12-18T09:00")]);
+    const h = await run((tx) => loadHome(tx, NOW)), t = trend(h.book, NOW, 30); expect(h.net.twd.toString()).toBe("1000"); expect(h.plan.cash.toString()).toBe("1000"); expect(h.change!.total.toString()).toBe("0");
+    expect(t.at(-5)!.twd!.toString()).toBe("1000"); expect(t.at(-6)!.twd!.toString()).toBe("1500"); expect(t.at(-1)!.twd!.toString()).toBe("1000");
   });
   it("封存帳戶的新通知保留原文，不會出錯遺失", async () => {
     const S = "您的信用卡末四碼1234於12/20 18:04在全聯消費NT$100元"; await push(S, "2026-12-20T18:04"); await q("update app.accounts set archived_at=now()");
