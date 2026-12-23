@@ -11,6 +11,7 @@ import { Submit } from "./form";
 import { Icon } from "./icon";
 import { LENSES, type Lens } from "./lenses";
 import { Overview } from "./overview";
+import { PayFrom } from "./pay-from";
 import { Answers, Facts, factsOf } from "./question";
 import { gap, Money, Page } from "./ui";
 
@@ -28,7 +29,7 @@ export async function Home({ who, done, see }: { who: Identity; done?: string; s
   const todo: { id: string; node: ReactNode }[] = [...h.urgent.map(ask),
     ...plan.shortfalls.map((s) => { const d = plan.rows.find((r) => r.due.id === s.dueId)!.due; return { id: s.dueId + s.currency, node: <><h3>{name(s.accountId)}可能不夠付{d.label}</h3><p className="lack"><span className="num">{d.dueOn.slice(5).split("-").map(Number).join("/")}</span> 還差 <b><Money v={s.short} c={s.currency} /></b></p><div className="acts"><Link className="btn" href={`/accounts/${s.accountId}`}>看這個帳戶</Link></div></> }; }),
     ...h.broken.map((s) => ({ id: s.id, node: <><h3>{gap(s.label)}{s.last_success_at ? `停在 ${describeAge(s.last_success_at, now)}` : "沒有更新"}</h3><p>{s.last_error_help}</p><div className="acts"><Link className="btn" href={`/sources/${s.id}`}>去修好</Link></div></> })), ...h.questions.map(ask),
-    ...(nopay && data.cash.ways.length ? [{ id: `pay${nopay.id}`, node: <><h3>{nopay.label}從哪裡扣？</h3><form action={choosePay} className="chips"><input type="hidden" name="id" value={nopay.id} />{data.cash.ways.map((w) => <Submit key={w.id} className="chip" name="account" value={w.id}>{w.name}</Submit>)}</form></> }] : [])];
+    ...(nopay && data.cash.ways.length ? [{ id: `pay${nopay.id}`, node: <><h3>{nopay.label}從哪裡扣？</h3><PayFrom id={nopay.id} ways={data.cash.ways} label={`${nopay.label}從哪裡扣`} send={choosePay} /></> }] : [])];
   const sound = !net.missing.length && !h.stale.length && !h.unread;
 
   return <>

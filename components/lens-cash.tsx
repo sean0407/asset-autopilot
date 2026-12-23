@@ -3,8 +3,8 @@ import { useId, useState, type PointerEvent } from "react";
 import { cents, stepOf, trial } from "@/lib/chart";
 import type { CashView } from "@/lib/server/overview";
 import { Big, Title } from "./big";
-import { Submit } from "./form";
 import { Icon } from "./icon";
+import { PayFrom } from "./pay-from";
 const DAYS = 30, X = (day: number) => 2 + (day / DAYS) * 94;
 /** 30 天內夠不夠付。線往下掉一階就是一筆要付的 */
 export function CashLens({ cash, choose, sub }: { sub?: boolean; cash: CashView; choose: (f: FormData) => Promise<void> }) {
@@ -24,7 +24,7 @@ export function CashLens({ cash, choose, sub }: { sub?: boolean; cash: CashView;
       {items.length > 1 && <input type="range" min={0} max={items.length - 1} value={pick} onChange={(e) => { setPick(+e.target.value); setEdit(""); }} aria-label="選一筆要付的" aria-valuetext={`${at!.date} ${at!.label} ${at!.text}`} />}</div>}
     <div className="try">{at && <div className="pay"><p><b>{at.late ? `${at.date} 已過期` : at.date}</b> {at.label} <span className="num">{at.text}</span></p>
         {at.pay && edit !== at.id ? <p className="soft">從{name(at.pay)}扣{cash.ways.length > 1 && <> <button type="button" className="link" onClick={() => setEdit(at.id)}>換一個</button></>}</p>
-          : cash.ways.length > 0 && <form action={async (f) => { await choose(f); setEdit(""); }}><p className={at.pay ? "soft" : "bad"} id={`${id}q`}>從哪裡扣？</p><input type="hidden" name="id" value={at.id} /><div className="chips" role="group" aria-labelledby={`${id}q`}>{cash.ways.map((w) => <Submit key={w.id} className="chip" name="account" value={w.id}>{w.name}</Submit>)}</div></form>}</div>}
+          : cash.ways.length > 0 && <><p className={at.pay ? "soft" : "bad"}>從哪裡扣？</p><PayFrom key={at.id} id={at.id} ways={cash.ways} label={`${at.label}從哪裡扣`} send={async (f) => { await choose(f); setEdit(""); }} /></>}</div>}
       {from && <div className="more"><label htmlFor={`${id}s`}><span>如果再花</span><b className="num">{cents(spend * 100)}</b></label><input id={`${id}s`} className="slide" type="range" min={0} max={max - (max % step)} step={step} value={spend} onChange={(e) => setSpend(+e.target.value)} aria-valuetext={cents(spend * 100)} />
         {spend > 0 && rich.length > 1 && <label className="pick"><span>從</span><select value={from} onChange={(e) => setFrom(e.target.value)}>{rich.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}</div>}
       {items.length > 1 && <details className="fold"><summary className="row"><span>全部 {items.length} 筆</span><span className="end"><Icon name="next" /></span></summary><ul className="parts">{items.map((x) => <li key={x.id}><span><span className="soft">{x.date}</span> {x.label}</span><span className="num">{x.text}</span></li>)}</ul></details>}</div></>;

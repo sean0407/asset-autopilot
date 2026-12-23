@@ -57,7 +57,7 @@ export function overview(h: Home): Overview {
     const end = t.days.findLast((x) => x.state === "ok"), top = end?.state === "ok" ? [...end.value.parts].filter((p) => p.twd?.gt(0)).sort((a, b) => b.twd!.cmp(a.twd!)).slice(0, 11) : [];
     if (!top.length) return out;
     const keys = new Set(top.map((p) => p.key)), rest = days.map((_, d) => { const x = t.days[d]!; return x.state === "ok" ? int(sum(x.value.parts.filter((p) => p.twd && !keys.has(p.key)).map((p) => p.twd!))) : x.state === "gap" ? null : 0; });
-    out.kids = top.map((p) => ({ id: p.key, name: p.key.startsWith("cash:") ? `${p.symbol} 現金` : p.symbol, v: t.days.map((x) => { if (x.state !== "ok") return x.state === "gap" ? null : 0; const same = x.value.parts.find((q) => q.key === p.key)?.twd; return same ? int(same) : 0; }) }));
+    out.kids = top.map((p) => ({ id: p.key, name: p.key === "cash:TWD" ? "台幣現金" : p.key.startsWith("cash:") ? `${p.symbol} 現金` : p.symbol, v: t.days.map((x) => { if (x.state !== "ok") return x.state === "gap" ? null : 0; const same = x.value.parts.find((q) => q.key === p.key)?.twd; return same ? int(same) : 0; }) }));
     if (rest.some((x) => x)) out.kids.push({ id: "rest", name: "其他", v: rest });
     return out;
   };
