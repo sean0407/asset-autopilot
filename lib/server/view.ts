@@ -1,7 +1,7 @@
 import "server-only";
 import { formatMoney, type Dec } from "../domain/money";
 import { DAY, MINUTE, addMonths, describeAge, taipeiDate } from "../domain/time";
-import { explainChange, netWorth, planCash, type AccountKind, type Book, type CashPlan, type Change, type NetWorth, type Valued } from "../domain/value";
+import { explainChange, netWorth, planCash, STALE_DAYS, STALE_RATE, type AccountKind, type Book, type CashPlan, type Change, type NetWorth, type Valued } from "../domain/value";
 import { loadBook, loadDues } from "./book";
 import type { Tx } from "./db";
 import type { QuestionDetail } from "./ledger";
@@ -16,10 +16,10 @@ export interface Home { now: Date; net: NetWorth; change: Change | null; plan: C
 export function isStale(v: Valued, sources: SourceRow[], now: Date): boolean {
   if (!v.asOf) return true;
   // 餘額是新的但匯率或幣價停在一週前，折成台幣一樣不準
-  if (v.parts.some((p) => p.rateAt && !p.native.isZero() && +now - +p.rateAt > 7 * DAY)) return true;
+  if (v.parts.some((p) => p.rateAt && !p.native.isZero() && +now - +p.rateAt > STALE_RATE * DAY)) return true;
   const s = sources.find((x) => x.id === v.account.sourceId);
-  if (v.account.valueKind === "live") return !s || s.status !== "active" || +now - +(s.last_success_at ?? 0) > s.stale_after_minutes * MINUTE + DAY || +now - +v.asOf > 5 * DAY;
-  return +now - +v.asOf > { estimated: 40, statement: 40, manual: 100, rule: 40 }[v.account.valueKind] * DAY;
+  if (v.account.valueKind === "live") return !s || s.status !== "active" || +now - +(s.last_success_at ?? 0) > s.stale_after_minutes * MINUTE + DAY || +now - +v.asOf > STALE_DAYS.live * DAY;
+  return +now - +v.asOf > STALE_DAYS[v.account.valueKind] * DAY;
 }
 export async function loadHome(tx: Tx, now: Date): Promise<Home> {
   const book = await loadBook(tx, now), net = netWorth(book, now), weekAgo = new Date(+now - 7 * DAY);

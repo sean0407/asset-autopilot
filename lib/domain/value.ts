@@ -8,7 +8,7 @@ export interface Balance { accountId: string; asOf: Date; amount: Dec; currency:
 export interface Holding { accountId: string; asOf: Date; symbol: string; quantity: Dec; price: Dec | null; currency: string }
 export interface Txn { id: string; accountId: string; at: Date; amount: Dec; currency: string; kind: string; status: string; transferId: string | null }
 export interface Rate { symbol: string; asOf: Date; twd: Dec }
-export interface Book { accounts: Account[]; balances: Balance[]; holdings: Holding[]; txns: Txn[]; rates: Rate[] }
+export interface Book { accounts: Account[]; balances: Balance[]; holdings: Holding[]; txns: Txn[]; rates: Rate[]; /** 最近才封存或在來源端消失的帳戶。只給走勢用，不算進現在 */ closed?: { account: Account; until: Date }[] }
 
 const latest = <T extends { asOf: Date }>(rows: T[]) => rows.reduce<T | null>((a, b) => (!a || b.asOf > a.asOf ? b : a), null);
 export const MARKET: AccountKind[] = ["brokerage", "exchange", "wallet"];
@@ -63,26 +63,41 @@ export function netWorth(book: Book, at: Date): NetWorth {
   return { twd: sum(accounts.map((a) => a.twd)), accounts, missing: accounts.flatMap((a) => a.missing.map((what) => ({ account: a.account.name, what }))) };
 }
 
-/** absent：現在有、但那天還沒有資料的帳戶數。twd 是 null 代表那天缺價格或匯率，不能拿來比較 */
-export interface Point { at: Date; twd: Dec | null; absent: number }
-/** 每天結束時的淨資產，最後一點是現在。先依帳戶分好資料再算，避免每一天都重找整本帳 */
+/** absent：現在有、但那天還沒有資料的帳戶數。closed：那天還在、後來封存的帳戶數。twd 是 null 代表那天缺價格或匯率，不能拿來比較 */
+export interface Point { at: Date; twd: Dec | null; absent: number; closed: number }
+/** 多久沒有新資料就算過期（天）。總覽的過期提示和走勢用同一套 */
+export const STALE_DAYS: Record<ValueKind, number> = { live: 5, estimated: 40, statement: 40, manual: 100, rule: 40 }, STALE_RATE = 7;
+const old = (from: Date, at: Date, days: number) => +at - +from > days * DAY;
+/**
+ * 每天結束時的淨資產，最後一點是現在。週末沒有新價格，所以沿用最近一次；沿用到過期就留空。
+ * 主機一次請求只有 10 毫秒，所以每天只把那天用得到的匯率和快照交給 valueAccount。
+ */
 export function trend(book: Book, now: Date, days: number): Point[] {
   const own = <T extends { accountId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) { const l = m.get(r.accountId); if (l) l.push(r); else m.set(r.accountId, [r]); } return m; };
+  const at = Array.from({ length: days + 1 }, (_, i) => (i === days ? now : endOfDay(taipeiDate(new Date(+now - (days - i) * DAY)))));
+  // 每一天各幣別最新的匯率
+  const sorted = [...book.rates].sort((x, y) => +x.asOf - +y.asOf), current = new Map<string, Rate>(); let k = 0;
+  const rates = at.map((t) => { for (; k < sorted.length && sorted[k]!.asOf <= t; k++) current.set(sorted[k]!.symbol, sorted[k]!); return [...current.values()]; });
   const b = own(book.balances), h = own(book.holdings), t = own(book.txns);
-  const mine = book.accounts.map((account) => {
-    const part = { balances: b.get(account.id) ?? [], holdings: h.get(account.id) ?? [], txns: t.get(account.id) ?? [] }, used = new Set([...part.balances, ...part.holdings, ...part.txns].map((x) => x.currency));
-    const small: Book = { ...part, accounts: [account], rates: book.rates.filter((r) => used.has(r.symbol)) }, today = valueAccount(small, account, now);
-    return { account, small, known: !!today.asOf, holes: new Set(today.parts.filter((p) => !p.twd).map((p) => p.key)) };
-  });
-  return Array.from({ length: days + 1 }, (_, i) => {
-    const at = i === days ? now : endOfDay(taipeiDate(new Date(+now - (days - i) * DAY))); let twd: Dec | null = zero(), absent = 0, seen = false;
-    for (const m of mine) {
-      const v = valueAccount(m.small, m.account, at); if (!v.asOf) { if (m.known) absent++; continue; } seen = true;
+  const total = at.map(() => ({ twd: zero() as Dec | null, absent: 0, closed: 0, seen: false }));
+  for (const { account, until } of [...book.accounts.map((account) => ({ account, until: null })), ...(book.closed ?? [])]) {
+    const last = until ? at.findLastIndex((x) => x < until) : days; if (last < 0) continue;
+    const balances = (b.get(account.id) ?? []).filter((x) => x.anchor), holdings = h.get(account.id) ?? [], txns = t.get(account.id) ?? [], market = MARKET.includes(account.kind);
+    const shots = new Map<number, { balances: Balance[]; holdings: Holding[] }>();
+    if (market) { const shot = (x: Date) => { let s = shots.get(+x); if (!s) shots.set(+x, (s = { balances: [], holdings: [] })); return s; }; for (const x of balances) shot(x.asOf).balances.push(x); for (const x of holdings) shot(x.asOf).holdings.push(x); }
+    const times = [...shots.keys()].sort((x, y) => x - y);
+    const value = (d: number) => { let part: { balances: Balance[]; holdings: Holding[] } = { balances, holdings }; if (market) { let n = -1; while (n + 1 < times.length && times[n + 1]! <= +at[d]!) n++; part = shots.get(times[n]!) ?? { balances: [], holdings: [] }; } return valueAccount({ accounts: [account], ...part, txns, rates: rates[d]! }, account, at[d]!); };
+    const today = value(last), holes = new Set(today.parts.filter((p) => !p.twd).map((p) => p.key)), limit = STALE_DAYS[account.valueKind];
+    const lapsed = !!today.asOf && old(today.asOf, at[last]!, limit), oldRate = new Set(today.parts.filter((p) => p.rateAt && old(p.rateAt, at[last]!, STALE_RATE)).map((p) => p.key));
+    for (let d = 0; d <= last; d++) {
+      const v = d === last ? today : value(d), sum = total[d]!; if (!v.asOf) { if (today.asOf && !until) sum.absent++; continue; } sum.seen = true; if (until) sum.closed++;
+      // 現在也過期的另外有提示，總額照算；只有那幾天斷掉的，留空
+      if (!lapsed && old(v.asOf, at[d]!, limit)) sum.twd = null;
       // 現在就算不出價格的部分，每一天都不算；只有那天才缺的，整天留空
-      for (const p of v.parts) if (!m.holes.has(p.key)) twd = twd && p.twd ? twd.plus(p.twd) : null;
+      for (const p of v.parts) if (!holes.has(p.key)) sum.twd = sum.twd && p.twd && (!p.rateAt || p.native.isZero() || oldRate.has(p.key) || !old(p.rateAt, at[d]!, STALE_RATE)) ? sum.twd.plus(p.twd) : null;
     }
-    return { at, twd: seen ? twd : null, absent };
-  });
+  }
+  return total.map((x, d) => ({ at: at[d]!, twd: x.seen ? x.twd : null, absent: x.absent, closed: x.closed }));
 }
 
 export interface Change { total: Dec; spending: Dec; income: Dec; market: Dec; fx: Dec; added: Dec; loan: Dec; unexplained: Dec; /** 兩邊時間點有一邊估不出價值的帳戶，沒有放進比較 */ incomplete: string[] }

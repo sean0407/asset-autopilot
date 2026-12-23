@@ -21,7 +21,7 @@ export default async function Account({ params, searchParams }: { params: Promis
   const v = h.net.accounts.find((a) => a.account.id === id); if (!v) notFound();
   const market = MARKET.includes(v.account.kind), editable = ["bank", "card", "cash", "property"].includes(v.account.kind);
   const rateRows = v.parts.filter((p) => p.currency !== "TWD" && p.twd && !p.native.isZero());
-  return <Page title={v.account.name} back={["/accounts", "帳戶"]}>{added && <p className="note" role="status">新增好了，已經算進淨資產。<Link className="link" href="/sources">再連接會自動更新的來源</Link></p>}
+  return <Page title={v.account.name} back={["/accounts", "帳戶"]}>{added && <p className="note" role="status">{v.missing.length ? "新增好了。查到匯率或價格後，就會算進淨資產。" : "新增好了，已經算進淨資產。"}<Link className="link" href="/sources">再連接會自動更新的來源</Link></p>}
     <section className="card"><p className="fig">{v.missing.length && v.twd.isZero() ? "算不出來" : <Money v={v.twd} />}</p><p>{WHY[v.account.valueKind]}</p>{v.missing.length > 0 && <p className="bad">缺少：{v.missing.join("、")}。缺的部分沒有算進去。</p>}</section>
     <section className="card"><h2>這個數字怎麼來的</h2><ul className="rows">
       {market ? v.parts.map((p) => <li key={p.key}><div className="row"><span>{p.symbol}{p.key.startsWith("cash:") && p.currency !== "TWD" ? " 現金" : ""}{p.currency !== "TWD" && p.twd && <small>{formatMoney(p.native, p.currency)}</small>}</span>{p.twd ? <Money v={p.twd} /> : <span className="bad">沒有價格</span>}</div></li>)

@@ -7,7 +7,7 @@ import type { Tx } from "./db";
 /** 讀出計算需要的帳本：最近 days 天，加上每個帳戶在那之前的最後一次準數 */
 export async function loadBook(tx: Tx, now: Date, days = 40): Promise<Book> {
   const floor = new Date(now.getTime() - days * DAY);
-  const accounts = await tx.query("select id, name, kind, currency, value_kind, source_id from app.accounts where archived_at is null and gone_at is null order by created_at, id");
+  const accounts = await tx.query("select id, name, kind, currency, value_kind, source_id, least(archived_at, gone_at) until from app.accounts where least(archived_at, gone_at) is null or least(archived_at, gone_at) >= $1 order by created_at, id", [floor]);
   const balances = await tx.query(`with old as (select account_id, currency, max(as_of) m from app.balances where as_of < $1 and is_anchor group by 1, 2)
     select b.* from app.balances b left join old o on o.account_id = b.account_id and o.currency = b.currency
     where b.as_of <= $2 and (b.as_of >= $1 or b.as_of = o.m)`, [floor, now]);
@@ -18,8 +18,9 @@ export async function loadBook(tx: Tx, now: Date, days = 40): Promise<Book> {
     where t.occurred_at <= $2 and (t.occurred_at >= $1 or t.occurred_at > coalesce(o.m, '-infinity'))`, [floor, now]);
   const rates = await tx.query(`with old as (select symbol, max(as_of) m from app.rates where as_of < $1 group by 1)
     select r.* from app.rates r left join old o on o.symbol = r.symbol where r.as_of <= $2 and (r.as_of >= $1 or r.as_of = o.m)`, [floor, now]);
+  const all = accounts.rows.map((r) => ({ until: r.until as Date | null, account: { id: r.id, name: r.name, kind: r.kind, currency: r.currency, valueKind: r.value_kind, sourceId: r.source_id } }));
   return {
-    accounts: accounts.rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, currency: r.currency, valueKind: r.value_kind, sourceId: r.source_id })),
+    accounts: all.filter((x) => !x.until).map((x) => x.account), closed: all.flatMap((x) => (x.until ? [{ account: x.account, until: x.until }] : [])),
     balances: balances.rows.map((r) => ({ accountId: r.account_id, asOf: r.as_of, amount: dec(r.amount), currency: r.currency, anchor: r.is_anchor })),
     holdings: holdings.rows.map((r) => ({ accountId: r.account_id, asOf: r.as_of, symbol: r.symbol, quantity: dec(r.quantity), price: r.price === null ? null : dec(r.price), currency: r.currency })),
     txns: txns.rows.map((r) => ({ id: r.id, accountId: r.account_id, at: r.occurred_at, amount: dec(r.amount), currency: r.currency, kind: r.kind, status: r.status, transferId: r.transfer_id })),
