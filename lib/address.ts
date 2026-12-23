@@ -7,9 +7,11 @@ export function looksLike(input: string): string {
   if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(s)) return "Tron";
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s) ? "Solana" : "unknown";
 }
-/** 整份內容能不能送出：每一行都要像公開地址。私鑰或助記詞分成幾行貼也擋得下來 */
+/** 和伺服器一樣，空白、換行、逗號都算分隔 */
+export const lines = (text: string) => text.split(/[\s,，、;；]+/).filter(Boolean);
+/** 整份內容能不能送出：每一段都要像公開地址。私鑰或助記詞分成幾行、加編號或逗號也擋得下來 */
 export function refuse(text: string): "secret" | "unknown" | null {
-  const lines = text.split("\n").map((x) => x.trim()).filter(Boolean), kinds = lines.map(looksLike);
-  if (kinds.includes("secret") || (kinds.includes("unknown") && text.trim().split(/\s+/).filter((x) => /^[a-z]{2,10}$/i.test(x)).length > 5)) return "secret";
+  const list = lines(text), kinds = list.map(looksLike), bare = list.map((x) => x.replace(/^[^0-9a-z]+|[^0-9a-z]+$/gi, "")).map(looksLike);
+  if (kinds.includes("secret") || bare.includes("secret") || (kinds.includes("unknown") && list.filter((x) => /^[\d.):#-]*[a-z]{2,10}[.;]?$/i.test(x)).length > 5)) return "secret";
   return kinds.includes("unknown") ? "unknown" : null;
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { heardFrom } from "@/app/actions";
-import { looksLike, refuse } from "@/lib/address";
+import { lines, looksLike, refuse } from "@/lib/address";
 import { Copy } from "./copy";
 import { Icon } from "./icon";
 /** 一次只看一步。每一步都留在頁面裡，權杖和填到一半的內容才不會不見 */
@@ -39,7 +39,6 @@ export function Addresses({ demo }: { demo?: boolean }) {
   const [v, set] = useState(""), [ready, setReady] = useState(false), ref = useRef<HTMLTextAreaElement>(null), stop = refuse(v), secret = stop === "secret";
   useEffect(() => setReady(true), []);
   useEffect(() => ref.current?.setCustomValidity(secret ? "這像是私鑰或助記詞，沒有送出，也沒有保存。請清掉，只貼收款地址" : stop ? "有一行不像公開地址，沒有送出，也沒有保存。檢查有沒有少字" : ""), [secret, stop]);
-  const lines = v.split("\n").map((x) => x.trim()).filter(Boolean);
   return <><textarea ref={ref} name={demo ? undefined : "addresses"} disabled={!ready} value={v} onChange={(e) => set(e.target.value)} autoComplete="off" spellCheck={false} required={!demo} maxLength={4000} aria-label={demo ? "貼一個收款地址試試" : undefined} />
-    <span className="found" role="status">{secret ? <span className="bad">這像是私鑰或助記詞，請清掉</span> : lines.slice(0, 6).map((x, i) => { const k = looksLike(x); return <span key={i} className={k === "unknown" ? "bad" : undefined}><span className="num">{x.length > 14 ? `${x.slice(0, 6)}…${x.slice(-4)}` : x}</span>　{k === "unknown" ? "認不出來，檢查有沒有少字" : k}</span>; })}</span></>;
+    <span className="found" role="status">{secret ? <span className="bad">這像是私鑰或助記詞，請清掉</span> : lines(v).slice(0, 6).map((x, i) => { const k = looksLike(x); return <span key={i} className={k === "unknown" ? "bad" : undefined}><span className="num">{x.length > 14 ? `${x.slice(0, 6)}…${x.slice(-4)}` : x}</span>　{k === "unknown" ? "認不出來，檢查有沒有少字" : k}</span>; })}</span></>;
 }

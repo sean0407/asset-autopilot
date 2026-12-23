@@ -177,7 +177,8 @@ describe("總覽的四種看法", () => {
   });
   it("助記詞分成幾行、混在地址裡都不送出；持股預覽不用浮點數", () => {
     const ok = "0x" + "a1".repeat(20), words = "abandon ability able about\nabove absent absorb abstract\nabsurd abuse access accident";
-    expect(refuse(ok + "\n" + ok)).toBeNull(); expect(refuse(words)).toBe("secret"); expect(refuse(`${ok}\n${words}`)).toBe("secret"); expect(refuse(words.replace(/\s/g, "\n"))).toBe("secret"); expect(refuse(`${ok}\nabc`)).toBe("unknown");
+    expect(refuse(ok + "\n" + ok)).toBeNull(); expect(refuse(words)).toBe("secret"); expect(refuse(`${ok}\n${words}`)).toBe("secret"); expect(refuse(words.replace(/\s/g, "\n"))).toBe("secret"); expect(refuse(`${ok}\nabc`)).toBe("unknown"); expect(refuse(`${ok}, ${ok}`)).toBeNull();
+    expect(refuse(words.split(/\s/).map((w, i) => `${i + 1}. ${w}`).join("\n"))).toBe("secret"); expect(refuse(words.replace(/\s/g, ", "))).toBe("secret"); expect(refuse("0x" + "ab".repeat(32) + ",")).toBe("secret"); expect(refuse("\"0x" + "ab".repeat(32) + "\"")).toBe("secret");
     expect(plain(fixed("1,000")! * fixed("300.5")!)).toBe("300,500"); expect(plain(fixed("0.1")! * fixed("3")!)).toBe("0.3"); for (const x of ["", "1x", "-1", "1e5"]) expect(fixed(x)).toBeNull();
   });
   it("地址提示和伺服器的判斷一致，私鑰與助記詞都認得", () => {

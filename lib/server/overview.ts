@@ -17,7 +17,7 @@ const minor = (v: Dec) => v.times(100).toDecimalPlaces(0, D.ROUND_FLOOR).toNumbe
 /** 銀行餘額怎麼來的：上一次的餘額，加上之後的進出 */
 export interface Equation { from: string; amount: string; count: number; change: string; /** 最近幾筆 */ rows: { id: string; name: string; day: string; amount: string }[] }
 /** 面積圖的一塊。v 是每一天的台幣整數：null 是那天的資料不能用，0 是那天還沒有 */
-export interface Tile { id: string; name: string; v: (number | null)[]; est?: boolean; /** 停在哪一天 */ old?: string; href?: string; kids?: Tile[]; sums?: Equation[]; /** 說明這個數字的來源 */ note?: string; /** 現在有幾項沒有價格，沒算進來 */ lost?: number }
+export interface Tile { id: string; name: string; v: (number | null)[]; est?: boolean; /** 停在哪一天 */ old?: string; href?: string; kids?: Tile[]; sums?: Equation[]; /** 說明這個數字的來源 */ note?: string; /** 現在有幾項算不出來，沒算進來 */ lost?: number; /** 分類底下有推算或過期的帳戶 */ some?: { est: boolean; old: boolean } }
 export interface Reason { key: Cause; name: string; v: number; text: string; rows: { name: string; text: string }[]; more: number }
 export interface CashView extends Cash { left: string; /** 還不能算進來的事 */ notes: string[]; unsure: string; ways: { id: string; name: string }[] }
 export interface Overview {
@@ -63,7 +63,7 @@ export function overview(h: Home): Overview {
     return out;
   };
   const round = (s: (Dec | null)[]) => s.map((x) => (x ? int(x) : null)), biggest = (t: Tile) => Math.max(0, t.v[DAYS] ?? 0) || Math.max(0, ...t.v.map((x) => x ?? 0)), order = (a: Tile, b: Tile) => biggest(b) - biggest(a);
-  const groups = GROUPS.filter(([g]) => g !== OWED && by.get(g)!.length).map(([g]) => { const list = by.get(g)!, kids = list.map(tile).sort(order), lost = kids.reduce((s, k) => s + (k.lost ?? 0), 0); return { id: g, name: g, v: round(series(list)), kids, ...(lost ? { lost } : {}) } as Tile; }).sort(order);
+  const groups = GROUPS.filter(([g]) => g !== OWED && by.get(g)!.length).map(([g]) => { const list = by.get(g)!, kids = list.map(tile).sort(order), lost = kids.reduce((s, k) => s + (k.lost ?? 0), 0); return { id: g, name: g, v: round(series(list)), kids, some: { est: kids.some((k) => k.est && k.v[DAYS]), old: kids.some((k) => k.old) }, ...(lost ? { lost } : {}) } as Tile; }).sort(order);
   const owned = tracks.filter((t) => kinds.get(t.account.kind) !== OWED);
 
   const why = change && { total: formatMoney(change.total, "TWD", true), v: int(change.total), incomplete: change.incomplete, reasons: NAMES.flatMap(([key, name]): Reason[] => { const v = change[key]; if (v.abs().lt("0.5")) return []; const rows = [...change.by[key]].sort((a, b) => b.twd.abs().cmp(a.twd.abs())); return [{ key, name, v: int(v), text: formatMoney(v, "TWD", true), rows: rows.slice(0, 3).map((r) => ({ name: r.name, text: formatMoney(r.twd, "TWD", true) })), more: Math.max(0, rows.length - 3) }]; }) };
@@ -75,7 +75,7 @@ export function overview(h: Home): Overview {
     accounts: net.accounts.map((a) => { const own = a.parts.find((p) => p.currency === "TWD" && !p.unknown); return { id: a.account.id, name: a.account.name, twd: own && banks.includes(a) && !stale.has(a.account.id) ? minor(own.native) : null }; }),
     items: plan.rows.map(({ due, twd, after }) => { if (twd) left = left.minus(twd); return { id: due.id, label: due.label, date: due.dueOn.slice(5).split("-").map(Number).join("/"), day: Math.min(DAYS, Math.max(0, dayOf(due.dueOn))), late: due.dueOn < today, text: formatMoney(due.amount, due.currency), currency: due.currency, pay: due.payAccountId, sum: minor(left), rest: after && minor(after), ...(twd ? {} : { blind: true }) }; }),
     unsure: plan.unknownPay.length ? `有 ${plan.unknownPay.length} 筆還沒選從哪裡扣` : plan.unknownAmount.length ? `有 ${plan.unknownAmount.length} 筆外幣換算不出來` : plan.unknownBalance.length ? `有 ${plan.unknownBalance.length} 筆的扣款帳戶餘額不明或過期，還不能確定夠不夠` : "",
-    notes: [...(plan.outdated.isZero() ? [] : [`另有 ${formatMoney(plan.outdated)} 的餘額已經過期，沒有算進來`]), ...(plan.unknownAmount.length ? [`${plan.unknownAmount.length} 筆外幣換算不出來，沒有扣掉`] : [])],
+    notes: [...(banks.some((b) => b.account.valueKind === "estimated" && !stale.has(b.account.id) && !b.twd.isZero()) ? ["含推算的餘額"] : []), ...(plan.outdated.isZero() ? [] : [`另有 ${formatMoney(plan.outdated)} 的餘額已經過期，沒有算進來`]), ...(plan.unknownAmount.length ? [`${plan.unknownAmount.length} 筆外幣換算不出來，沒有扣掉`] : [])],
   };
   return { days, cash, why: why ?? null, where: { groups, gross: round(series(owned)), owed: round(series(by.get(OWED)!)) },
     points: points.map((p, d) => ({ day: days[d]!, v: p.twd ? p.twd.toNumber() : null, money: p.twd ? formatMoney(p.twd) : "", diff: p.twd ? formatMoney(net.twd.minus(p.twd), "TWD", true) : "", absent: p.absent, note: [p.absent ? `少了 ${p.absent} 個後來才加的帳戶` : "", p.closed ? `含 ${p.closed} 個後來封存的帳戶` : ""].filter(Boolean).join("，") })) };

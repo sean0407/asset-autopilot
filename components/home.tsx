@@ -27,7 +27,7 @@ export async function Home({ who, done, see }: { who: Identity; done?: string; s
   const ask = (q: Question) => ({ id: q.id, node: <><h3>{q.detail.prompt}</h3><Facts q={q} facts={facts} now={now} /><Answers q={q} from="home" /></> }), nopay = plan.unknownPay[0];
   // 可疑的扣款最急，其次是錢不夠付、資料中斷，最後才是小事
   const todo: { id: string; node: ReactNode }[] = [...h.urgent.map(ask),
-    ...plan.shortfalls.map((s) => { const d = plan.rows.find((r) => r.due.id === s.dueId)!.due; return { id: s.dueId + s.currency, node: <><h3>{name(s.accountId)}可能不夠付{d.label}</h3><p className="lack"><span className="num">{d.dueOn.slice(5).split("-").map(Number).join("/")}</span> 還差 <b><Money v={s.short} c={s.currency} /></b></p><div className="acts"><Link className="btn" href={`/accounts/${s.accountId}`}>看這個帳戶</Link></div></> }; }),
+    ...plan.shortfalls.map((s) => { const d = plan.rows.find((r) => r.due.id === s.dueId)!.due; return { id: s.dueId + s.currency, node: <><h3>{name(s.accountId)}可能不夠付{d.label}</h3><p className="lack"><span className="num">{d.dueOn.slice(5).split("-").map(Number).join("/")}</span> 還差 <b><Money v={s.short} c={s.currency} /></b>{net.accounts.find((a) => a.account.id === s.accountId)?.account.valueKind === "estimated" && "，依推算的餘額"}</p><div className="acts"><Link className="btn" href={`/accounts/${s.accountId}`}>看這個帳戶</Link></div></> }; }),
     ...h.broken.map((s) => ({ id: s.id, node: <><h3>{gap(s.label)}{s.last_success_at ? `停在 ${describeAge(s.last_success_at, now)}` : "沒有更新"}</h3><p>{s.last_error_help}</p><div className="acts"><Link className="btn" href={`/sources/${s.id}`}>去修好</Link></div></> })), ...h.questions.map(ask),
     ...(nopay && data.cash.ways.length ? [{ id: `pay${nopay.id}`, node: <><h3>{nopay.label}從哪裡扣？</h3><PayFrom id={nopay.id} ways={data.cash.ways} label={`${nopay.label}從哪裡扣`} send={choosePay} /></> }] : [])];
   const sound = !net.missing.length && !h.stale.length && !h.unread;
@@ -36,6 +36,7 @@ export async function Home({ who, done, see }: { who: Identity; done?: string; s
     <div className="top"><Overview data={data} now={formatMoney(net.twd)} start={start}>
       {change ? <p>比上週 <b><Money v={change.total} signed /></b><span className="vh">，{mainReason(change)}</span></p> : <p>滿一週後，會顯示和上週的差別。</p>}
       {net.missing.length > 0 && <p className="bad small">有 {net.missing.length} 項資產算不出價格，沒有算進來</p>}
+      {net.accounts.some((a) => a.account.valueKind === "estimated" && !a.twd.isZero()) && <p className="soft small">含推算的餘額</p>}
       {h.stale.length > 0 && <p className="soft small">{h.stale.slice(0, 2).map((a) => `${gap(a.account.name)}停在 ${ageOf(a, now)}`).join("，")}{h.stale.length > 2 && `，另有 ${h.stale.length - 2} 個帳戶也過期`}</p>}</Overview>
       <div>{last && <div role="status" className="did"><span>{last.detail.options.find((o: { key: string }) => o.key === last.answer)?.result}</span><form action={undoQuestion}><input type="hidden" name="id" value={last.id} /><input type="hidden" name="from" value="home" /><Submit className="link">復原</Submit></form></div>}
         {todo.length ? <Deck items={todo} /> : sound ? <section className="deck calm"><Icon name="check" /><h2>{headline(h)}</h2></section> : <section className="deck"><h2 className="lead">{headline(h)}</h2><Link className="link" href={net.missing.length || h.stale.length ? "/accounts" : "/unread"}>看是哪些</Link></section>}

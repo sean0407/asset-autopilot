@@ -14,7 +14,7 @@ export default function Iphone() {
       { title: "打開「捷徑」，新增自動化", body: <Phone title="自動化" lines={[{ text: "＋ 新增自動化", hot: true }]} /> },
       { title: "選「通知」，再選銀行 App", body: <Phone title="新增自動化" lines={[{ text: "一天中的時間" }, { text: "通知", hot: true }, { text: "App", value: "你的銀行", hot: true }]} /> },
       { title: "動作選「取得 URL 內容」", body: <Fill rows={[{ name: "網址", value: "頁面會顯示，直接複製" }, { name: "方法", value: "POST" }, { name: "標頭 Authorization", value: "剛才的權杖" }]} /> },
-      { title: "內文選 JSON，加四個欄位", body: <Fill rows={[{ name: "app", value: "銀行名稱" }, { name: "title", value: "通知標題" }, { name: "body", value: "通知內文" }, { name: "at", value: "目前日期" }]} /> },
+      { title: "內文選 JSON，加四個欄位", body: <Fill rows={[{ name: "app", value: "銀行名稱" }, { name: "title", value: "通知標題" }, { name: "body", value: "通知內文" }, { name: "at", value: "目前日期，格式 ISO 8601（含時間）" }]} /> },
       { title: "調這兩個開關", body: <Phone title="自動化" lines={[{ text: "鎖定時允許執行", on: true }, { text: "執行前先詢問", on: false }]} /> },
       { title: "送一則測試", body: <Phone title="連接 iPhone 通知" lines={[{ text: "收到了，設定完成", hot: true }]} /> }]} /></div></section></Guide>;
 }

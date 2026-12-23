@@ -135,7 +135,7 @@ async function ask(tx: Tx, userId: string, kind: string, subject: string, detail
   await tx.query("insert into app.questions(user_id, kind, subject, detail, urgent) values ($1,$2,$3,$4,$5) on conflict (user_id, kind, subject) do nothing", [userId, kind, subject, detail, urgent]);
 }
 const stamp = (d: Date) => { const p = taipeiParts(d); return `${p.month}/${p.day} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`; };
-const CHANNEL: Record<Channel, string> = { ios: "iPhone 通知", android: "Android 通知", email: "Email", statement: "帳單", api: "自動更新", manual: "手動", rule: "規則" };
+export const CHANNEL: Record<Channel, string> = { ios: "iPhone 通知", android: "Android 通知", email: "Email", statement: "帳單", api: "自動更新", manual: "手動", rule: "規則" };
 
 async function applyItem(tx: Tx, input: RawInput, rawId: string, line: number, item: Item, statement: boolean, closed?: Date): Promise<string> {
   const { userId } = input, channel: Channel = statement ? "statement" : input.channel;

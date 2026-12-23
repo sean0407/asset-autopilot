@@ -77,6 +77,16 @@ export const trend = (book: Book, now: Date, days: number): Point[] => history(b
 /** 一個帳戶每一天的價值。gap：那天缺價格、缺匯率或沿用太久，不能拿來用；none：那天還沒有資料，或已經封存 */
 export interface Track { account: Account; until: Date | null; days: ({ state: "ok"; value: Valued } | { state: "gap" | "none" })[] }
 export interface History { points: Point[]; tracks: Track[] }
+/** 同一天、同幣別、同一次準數之後的異動先併成一筆，每天就不必重加整本帳；加總與時間不變 */
+function daily(txns: Txn[], anchors: Balance[], at: Date[]): Txn[] {
+  const out = new Map<string, Txn>();
+  for (const x of txns) {
+    if (x.status !== "confirmed" || x.at > at.at(-1)!) continue;
+    const key = `${x.currency}|${at.findIndex((d) => x.at <= d)}|${anchors.reduce((n, b) => n + (b.currency === x.currency && x.at > b.asOf ? 1 : 0), 0)}`, same = out.get(key);
+    if (same) { same.amount = same.amount.plus(x.amount); if (x.at > same.at) same.at = x.at; } else out.set(key, { ...x });
+  }
+  return [...out.values()];
+}
 export function history(book: Book, now: Date, days: number): History {
   const own = <T extends { accountId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) { const l = m.get(r.accountId); if (l) l.push(r); else m.set(r.accountId, [r]); } return m; };
   const at = Array.from({ length: days + 1 }, (_, i) => (i === days ? now : endOfDay(taipeiDate(new Date(+now - (days - i) * DAY)))));
@@ -87,7 +97,7 @@ export function history(book: Book, now: Date, days: number): History {
   const total = at.map(() => ({ twd: zero() as Dec | null, absent: 0, closed: 0, seen: false })), tracks: Track[] = [];
   for (const { account, until } of [...book.accounts.map((account) => ({ account, until: null })), ...(book.closed ?? [])]) {
     const last = until ? at.findLastIndex((x) => x < until) : days; if (last < 0) continue;
-    const balances = (b.get(account.id) ?? []).filter((x) => x.anchor), holdings = h.get(account.id) ?? [], txns = t.get(account.id) ?? [], market = MARKET.includes(account.kind);
+    const balances = (b.get(account.id) ?? []).filter((x) => x.anchor), holdings = h.get(account.id) ?? [], market = MARKET.includes(account.kind), txns = market ? [] : daily(t.get(account.id) ?? [], balances, at);
     const shots = new Map<number, { balances: Balance[]; holdings: Holding[] }>();
     if (market) { const shot = (x: Date) => { let s = shots.get(+x); if (!s) shots.set(+x, (s = { balances: [], holdings: [] })); return s; }; for (const x of balances) shot(x.asOf).balances.push(x); for (const x of holdings) shot(x.asOf).holdings.push(x); }
     const times = [...shots.keys()].sort((x, y) => x - y);
