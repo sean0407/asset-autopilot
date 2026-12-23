@@ -41,6 +41,6 @@ describe("總覽送到畫面的數字", () => {
   });
   it("大量資料也算得快", () => {
     const accounts = Array.from({ length: 30 }, (_, i) => acct(`a${i}`, "bank", "estimated")), h = home(book({ accounts, balances: accounts.map((a) => anchor(a.id, "100000")), txns: Array.from({ length: 5000 }, (_, i) => txn(`t${i}`, `a${i % 30}`, (i % 340) / 10, "-10")) }));
-    overview(h); const s = performance.now(); for (let i = 0; i < 5; i++) overview(h); const ms = (performance.now() - s) / 5; console.log(`overview ${ms.toFixed(1)} ms`); expect(ms).toBeLessThan(150);
+    const T = Array.from({ length: 7 }, () => { const s = performance.now(); overview(h); return performance.now() - s; }); expect(Math.min(...T)).toBeLessThan(45); // 同一台電腦上約 20 到 27 毫秒；每天重加整本帳的寫法是 53 毫秒以上
   });
 });

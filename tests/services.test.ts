@@ -116,7 +116,7 @@ describe("規則、通知與資料權利", () => {
   it("校正後以新的為準，自動帳戶不能手動改", async () => { const a = await addManual(who, { name: "現金", kind: "cash", currency: "TWD", amount: "500" }, NOW); await correct(who, a.id!, "300", later(1)); expect((await home(later(1))).net.twd.toString()).toBe("300"); expect(await correct(who, a.id!, "三百")).toMatchObject({ ok: false }); await connect(who, "binance", K, fake(binance())); expect(await correct(who, (await q("select id from app.accounts where kind='exchange'"))[0].id, "1")).toMatchObject({ ok: false }); });
   it("一週前就有資料才比較，而且各項相加等於總變化", async () => {
     const a = await addManual(who, { name: "現金", kind: "cash", currency: "TWD", amount: "500" }, later(-10)); expect((await home()).change?.total.toString()).toBe("0"); await correct(who, a.id!, "800", later(-1));
-    const c = (await home()).change!; expect(c.total.toString()).toBe("300"); expect(Object.entries(c).filter(([k]) => k !== "total").reduce((s, [, v]) => s + Number(v), 0)).toBe(300);
+    const c = (await home()).change!; expect(c.total.toString()).toBe("300"); const causes = Object.entries(c.by); expect(causes).toHaveLength(7); expect(causes.reduce((s, [k]) => s + Number(c[k as keyof typeof c.by]), 0)).toBe(300); expect(causes.flatMap(([, rows]) => rows).reduce((s, r) => s + Number(r.twd), 0)).toBe(300);
   });
   it("每週摘要一則、三句，費用超過八成會寫進去；平日不打擾", async () => {
     await addManual(who, { name: "現金", kind: "cash", currency: "TWD", amount: "500" }, NOW); await q("insert into app.costs values ($1,'2026-12-01','雲端',2500)", [who.userId]);

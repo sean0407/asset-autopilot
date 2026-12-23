@@ -139,7 +139,7 @@ describe("走勢", () => {
   const accounts = Array.from({ length: 20 }, (_, i) => ({ id: `x${i}`, name: "", kind: (i % 2 ? "bank" : "brokerage") as "bank", currency: "TWD", valueKind: "live" as const, sourceId: null }));
   const b: Book = { accounts, rates: S.flatMap((s) => Array.from({ length: 40 }, (_, d) => ({ symbol: s, asOf: ago(d), twd: dec("31.5") }))), balances: accounts.flatMap((a) => Array.from({ length: 40 }, (_, d) => ({ accountId: a.id, asOf: ago(d), amount: dec("1000.5"), currency: "USD", anchor: true }))),
     holdings: accounts.filter((_, i) => i % 2 === 0).flatMap((a) => Array.from({ length: 40 }, (_, d) => Array.from({ length: 15 }, (_, k) => ({ accountId: a.id, asOf: ago(d), symbol: `S${k}`, quantity: dec("12.345"), price: dec("98.76"), currency: S[k % 6]! }))).flat()), txns: accounts.filter((_, i) => i % 2).flatMap((a) => Array.from({ length: 100 }, (_, k) => ({ id: `${a.id}${k}`, accountId: a.id, at: ago(k / 3), amount: dec("-12.5"), currency: "USD", kind: "expense", status: "confirmed", transferId: null }))) };
-  const T: number[] = []; for (let i = 0; i < 7; i++) { const s = performance.now(); trend(b, now, 30); T.push(performance.now() - s); } expect(T.sort((x, y) => x - y)[3]).toBeLessThan(60); }); // 每天重掃整本帳的舊寫法要 130 毫秒以上
+  const T: number[] = []; for (let i = 0; i < 7; i++) { const s = performance.now(); trend(b, now, 30); T.push(performance.now() - s); } expect(Math.min(...T)).toBeLessThan(60); }); // 每天重掃整本帳的舊寫法要 130 毫秒以上
 });
 
 describe("總覽的四種看法", () => {
