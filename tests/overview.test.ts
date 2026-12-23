@@ -39,8 +39,9 @@ describe("總覽送到畫面的數字", () => {
     const usd = { ...txn("f", "a", 6.3, "-3.33"), currency: "USD" }, b = book({ accounts: [acct("a", "bank", "estimated")], balances: [anchor("a", "90000", 33), anchor("a", "70000", 6.4), anchor("a", "40", 20, "USD")], txns: [usd, ...Array.from({ length: 200 }, (_, i) => txn(`t${i}`, "a", (i * 37 % 340) / 10, `-${i}.07`)), { ...txn("p", "a", 3, "-9999"), status: "pending" } as Book["txns"][number]] });
     for (const p of history(b, now, 30).points) expect(p.twd!.toString()).toBe(netWorth(b, p.at).twd.toString());
   });
-  it("大量資料也算得快", () => {
-    const accounts = Array.from({ length: 30 }, (_, i) => acct(`a${i}`, "bank", "estimated")), h = home(book({ accounts, balances: accounts.map((a) => anchor(a.id, "100000")), txns: Array.from({ length: 5000 }, (_, i) => txn(`t${i}`, `a${i % 30}`, (i % 340) / 10, "-10")) }));
-    const T = Array.from({ length: 7 }, () => { const s = performance.now(); overview(h); return performance.now() - s; }); expect(Math.min(...T)).toBeLessThan(45); // 同一台電腦上約 20 到 27 毫秒；每天重加整本帳的寫法是 53 毫秒以上
+  it("交易很多時，不會每一天都重讀整本帳", () => {
+    let reads = 0; const one = dec("-10"), accounts = Array.from({ length: 30 }, (_, i) => acct(`a${i}`, "bank", "estimated"));
+    const txns = Array.from({ length: 3000 }, (_, i) => Object.defineProperty(txn(`t${i}`, `a${i % 30}`, (i % 340) / 10, "-10"), "amount", { enumerable: true, get: () => { reads++; return one; } }));
+    const h = home(book({ accounts, balances: accounts.map((a) => anchor(a.id, "100000")), txns })); reads = 0; overview(h); expect(reads / txns.length).toBeLessThan(6); // 每天重加的寫法平均每筆讀 15 次以上
   });
 });
