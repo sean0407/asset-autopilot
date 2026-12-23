@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { D, dec, formatMoney, parseAmount } from "@/lib/domain/money";
 import { matchTransaction, matchTransfer, type Known } from "@/lib/domain/match";
-import { explainChange, netWorth, planCash, trend, type Account, type Book } from "@/lib/domain/value";
+import { boxes, trial } from "@/lib/chart";
+import { looksLike } from "@/lib/address";
+import { classifyAddress } from "@/lib/connectors/wallet";
+import { DEMO } from "@/lib/demo";
+import { explainChange, history, netWorth, planCash, trend, type Account, type Book } from "@/lib/domain/value";
 import { amortize, loanOn } from "@/lib/domain/loan";
 import { addMonths, fromTaipei, taipeiDate } from "@/lib/domain/time";
 
@@ -136,4 +140,40 @@ describe("走勢", () => {
   const b: Book = { accounts, rates: S.flatMap((s) => Array.from({ length: 40 }, (_, d) => ({ symbol: s, asOf: ago(d), twd: dec("31.5") }))), balances: accounts.flatMap((a) => Array.from({ length: 40 }, (_, d) => ({ accountId: a.id, asOf: ago(d), amount: dec("1000.5"), currency: "USD", anchor: true }))),
     holdings: accounts.filter((_, i) => i % 2 === 0).flatMap((a) => Array.from({ length: 40 }, (_, d) => Array.from({ length: 15 }, (_, k) => ({ accountId: a.id, asOf: ago(d), symbol: `S${k}`, quantity: dec("12.345"), price: dec("98.76"), currency: S[k % 6]! }))).flat()), txns: accounts.filter((_, i) => i % 2).flatMap((a) => Array.from({ length: 100 }, (_, k) => ({ id: `${a.id}${k}`, accountId: a.id, at: ago(k / 3), amount: dec("-12.5"), currency: "USD", kind: "expense", status: "confirmed", transferId: null }))) };
   const T: number[] = []; for (let i = 0; i < 7; i++) { const s = performance.now(); trend(b, now, 30); T.push(performance.now() - s); } expect(T.sort((x, y) => x - y)[3]).toBeLessThan(60); }); // 每天重掃整本帳的舊寫法要 130 毫秒以上
+});
+
+describe("總覽的四種看法", () => {
+  const now = new Date("2026-12-23T10:00:00+08:00"), ago = (d: number) => new Date(+now - d * 86_400_000), acct = (id: string, kind: "bank" | "brokerage", valueKind: "estimated" | "live") => ({ id, name: id, kind, currency: "TWD", valueKind, sourceId: null });
+  const b = (): Book => ({ accounts: [acct("a", "bank", "estimated"), acct("b", "brokerage", "live")], rates: Array.from({ length: 21 }, (_, i) => i * 2).flatMap((d) => [{ symbol: "USD", asOf: ago(d), twd: dec(String(32 - d / 40)) }]), closed: [{ account: acct("c", "bank", "estimated"), until: ago(4) }],
+    balances: [{ accountId: "a", asOf: ago(35), amount: dec("90000"), currency: "TWD", anchor: true }, { accountId: "c", asOf: ago(35), amount: dec("777"), currency: "TWD", anchor: true }],
+    holdings: Array.from({ length: 36 }, (_, d) => d).flatMap((d) => [{ accountId: "b", asOf: ago(d), symbol: "VTI", quantity: dec("10"), price: dec(String(300 - d)), currency: "USD" }, { accountId: "b", asOf: ago(d), symbol: "BND", quantity: dec("3"), price: dec("71.37"), currency: "USD" }]),
+    txns: [{ id: "t", accountId: "a", at: ago(3), amount: dec("-1286"), currency: "TWD", kind: "expense", status: "confirmed", transferId: null }, { id: "u", accountId: "a", at: ago(2), amount: dec("5000"), currency: "TWD", kind: "income", status: "confirmed", transferId: null }] });
+  it("每天的帳戶加起來等於那天的總額，持股加起來等於那個帳戶", () => {
+    const { points, tracks } = history(b(), now, 30); expect(points).toHaveLength(31); expect(tracks.map((t) => t.account.id).sort()).toEqual(["a", "b", "c"]); let seen = 0;
+    points.forEach((p, d) => { if (!p.twd) return; seen++; const each = tracks.flatMap((t) => { const x = t.days[d]!; return x.state === "ok" ? [x.value] : []; }); expect(each.reduce((s, v) => s.plus(v.twd), dec("0")).toFixed(4)).toBe(p.twd.toFixed(4)); for (const v of each) expect(v.parts.reduce((s, x) => s.plus(x.twd ?? 0), dec("0")).toFixed(4)).toBe(v.twd.toFixed(4)); });
+    expect(seen).toBeGreaterThan(25); expect(tracks.find((t) => t.account.id === "c")!.days.at(-1)!.state).toBe("none");
+  });
+  it("變化的每一項，都等於底下各帳戶加起來", () => {
+    const c = explainChange(b(), ago(7), now); for (const k of ["market", "fx", "income", "spending", "loan", "added", "unexplained"] as const) expect(c.by[k].reduce((s, r) => s.plus(r.twd), dec("0")).toFixed(6), k).toBe(c[k].toFixed(6));
+    expect(c.by.spending).toMatchObject([{ id: "a" }]); expect(c.by.spending[0]!.twd.toString()).toBe("-1286");
+  });
+  it("再花一筆：不花時和付款規劃一樣，花了就從那個帳戶先扣", () => {
+    const book = { ...b(), closed: [] }, net = netWorth(book, now), due = (id: string, dueOn: string, amount: string) => ({ id, label: id, dueOn, amount: dec(amount), currency: "TWD", payAccountId: "a" }), plan = planCash(net, book.rates, [due("x", "2026-12-26", "50000"), due("y", "2027-01-10", "30000")], now);
+    const cents = (v: InstanceType<typeof D>) => v.times(100).toDecimalPlaces(0).toNumber(), cash = { cents: cents(plan.cash), items: plan.rows.map(({ due: q, twd }) => ({ id: q.id, label: q.label, date: "", day: 1, late: false, text: "", cents: cents(q.amount), twd: cents(twd!), currency: "TWD", pay: q.payAccountId })), accounts: [{ id: "a", name: "a", left: { TWD: cents(plan.cash) } }] };
+    const zero = trial(cash, 0, "a"); expect(zero.end).toBe(cents(plan.left)); expect(zero.lack).toBeNull(); expect(plan.shortfalls).toEqual([]);
+    const over = trial(cash, 2_000_000, "a"); expect(over.end).toBe(cents(plan.left) - 2_000_000); expect(over.lack).toMatchObject({ account: "a", cents: 5_000_000 + 3_000_000 + 2_000_000 - cash.cents, item: { id: "y" } });
+  });
+  it("面積圖：面積等於比例、不超出、換日期不跳位", () => {
+    const ref = [50, 30, 15, 5], a = boxes(ref, ref, 1.25), c = boxes([10, 30, 15, 5], ref, 1.25); a.forEach((x, i) => { expect(x.w * x.h / 100).toBeCloseTo(ref[i]!, 4); expect(x.x + x.w).toBeLessThanOrEqual(100.0001); expect(x.y + x.h).toBeLessThanOrEqual(100.0001); });
+    expect(c.reduce((s, x) => s + x.w * x.h, 0)).toBeCloseTo(10_000, 2); const order = (l: typeof a) => l.map((x, i) => [x.x, x.y, i]).sort((p, q) => p[0]! - q[0]! || p[1]! - q[1]!).map((x) => x[2]); expect(order(c)).toEqual(order(a)); expect(boxes([0, 0], [1, 1], 1).every((x) => Number.isFinite(x.w + x.h))).toBe(true);
+  });
+  it("介紹頁的示範資料四種看法對得上", () => {
+    const last = DEMO.points.at(-1)!; expect(DEMO.where.gross.at(-1)! + DEMO.where.owed.at(-1)!).toBe(last.v); expect(DEMO.why!.reasons.reduce((s, r) => s + r.v, 0)).toBe(DEMO.why!.v); expect(DEMO.why!.v).toBe(last.v! - DEMO.points[23]!.v!);
+    for (const g of DEMO.where.groups) g.v.forEach((v, d) => { expect(g.kids!.reduce((s, k) => s + k.v[d]!, 0)).toBe(v); for (const k of g.kids!) if (k.kids) expect(k.kids.reduce((s, x) => s + x.v[d]!, 0)).toBe(k.v[d]); });
+    expect(trial(DEMO.cash, 0, "pay").end).toBe(DEMO.cash.items.reduce((s, x) => s - x.twd!, DEMO.cash.cents));
+  });
+  it("地址提示和伺服器的判斷一致，私鑰與助記詞都認得", () => {
+    const map = { evm: "Ethereum 與相容鏈", bitcoin: "Bitcoin", tron: "Tron", solana: "Solana", secret: "secret" } as const;
+    for (const a of ["0x" + "a1".repeat(20), "a1".repeat(32), "abandon abandon abandon abandon abandon about", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "So11111111111111111111111111111111111111112"]) { const k = classifyAddress(a); expect(k, a).toBeTruthy(); expect(looksLike(a), a).toBe(map[k!]); }
+  });
 });

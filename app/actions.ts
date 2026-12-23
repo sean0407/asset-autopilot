@@ -104,6 +104,12 @@ export async function createPushSource(_: State, f: FormData): Promise<State> {
   return { ok: true, message: kind === "email" ? "這是你的專用收信地址，只顯示這一次。" : "這是權杖，只顯示這一次。請現在就貼到手機或電腦的設定裡。", code: kind === "email" ? `bills+${r.token}@${process.env.INBOUND_DOMAIN}` : `Bearer ${r.token}` };
 }
 
+/** 剛設定的那個來源收到資料了嗎 */
+export async function heardFrom(kind: string): Promise<boolean> {
+  const who = await requireOwner(); if (!["ios", "android", "email", "bridge"].includes(kind)) return false;
+  return asUser(who, async (tx) => !!(await tx.query("select last_success_at from app.sources where connector=$1 order by created_at desc limit 1", [kind])).rows[0]?.last_success_at);
+}
+
 // ---------- 帳戶 ----------
 export async function createAccount(_: State, f: FormData): Promise<State> { const who = await requireOwner(), r = await addManual(who, Object.fromEntries(f)); if (!r.ok) return { message: r.message }; await refresh(who); revalidatePath("/", "layout"); redirect(`/accounts/${r.id}?new=1`); }
 export async function correctBalance(_: State, f: FormData): Promise<State> { const r = await correct(await requireOwner(), idOf(f), str(f, "amount")); revalidatePath("/", "layout"); return r.ok ? { ok: true, message: "已校正，之後從這個數字往下算。" } : { message: r.message }; }

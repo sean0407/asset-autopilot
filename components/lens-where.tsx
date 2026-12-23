@@ -3,13 +3,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { boxes, brief, nt } from "@/lib/chart";
 import type { Overview, Tile } from "@/lib/server/overview";
-import { Big } from "./big";
+import { Big, Title } from "./big";
 import { Sum } from "./sum";
 const HUE: Record<string, string> = { 房產: "#2d7a64", 股票與基金: "#1f6a78", 加密貨幣: "#8a5a2b", 銀行與現金: "#476a9e" }, SMALL = 0.045, LAST = 30;
 /** 目前那天優先；現在已經沒有的，用最多的那天 */
 const size = (t: Tile) => Math.max(0, t.v[LAST] ?? 0) || Math.max(0, ...t.v.map((x) => x ?? 0));
 /** 面積就是金額。按一塊放大，拖時間看當時的分布 */
-export function WhereLens({ where, days }: { where: Overview["where"]; days: string[] }) {
+export function WhereLens({ where, days, sub }: { sub?: boolean; where: Overview["where"]; days: string[] }) {
   const [path, setPath] = useState<string[]>([]), [day, setDay] = useState(LAST), title = useRef<HTMLHeadingElement>(null), moved = useRef(false);
   const trail = path.reduce<Tile[]>((list, id) => { const next = (list.length ? list.at(-1)!.kids : where.groups)?.find((x) => x.id === id); return next ? [...list, next] : list; }, []), here = trail.at(-1), kids = here ? here.kids ?? [] : where.groups;
   useEffect(() => { if (moved.current) title.current?.focus(); }, [path]);
@@ -21,9 +21,9 @@ export function WhereLens({ where, days }: { where: Overview["where"]; days: str
   const group = trail[0]?.id, hue = (t: Tile, i: number) => ({ backgroundColor: HUE[group ?? t.id] ?? "#2d7a64", filter: here && i ? `brightness(${Math.max(0.7, 1 - i * 0.06)})` : undefined }) as CSSProperties;
   const face = (t: Tile, i: number) => { const v = t.v[day] ?? 0, b = box[i]!; return <span style={hue(t, i)}><b>{t.name}</b>{b.h > 22 && <small className="num"><span className="exact">{nt(v)}</span><span className="tiny">{brief(v)}</span>{sum > 0 && <><br />{Math.round((v / sum) * 100)}%</>}</small>}{t.est && <span className="vh">，推算值</span>}{t.old && <span className="vh">，停在 {t.old}</span>}</span>; };
   const cls = (t: Tile) => [t.est && "est", t.old && now && "old"].filter(Boolean).join(" "), flags = [here, ...kids].filter((t) => t !== undefined), spot = (i: number) => ({ left: `${box[i]!.x}%`, top: `${box[i]!.y}%`, width: `${box[i]!.w}%`, height: `${box[i]!.h}%` });
-  if (!kids.length && !here) return <><h1>錢放在哪裡</h1><Big>NT$0</Big><p className="soft last">只有要還的錢，還沒有資產。</p></>;
-  return <><h1 ref={title} tabIndex={-1}>{here?.name ?? "錢放在哪裡"}{!now && `，${days[day]}`}</h1><Big>{value === null || value === undefined ? "資料不完整" : nt(value)}</Big>
-    <p>{gaps.length > 0 ? <span className="bad">{now ? "" : "這天"}缺{gaps.slice(0, 2).map((t) => t.name).join("、")}{gaps.length > 2 ? `等 ${gaps.length} 個` : ""}的資料</span> : here ? here.old && now ? <span className="bad">停在 {here.old}</span> : here.est ? "推算值" : here.note ?? `${kids.length} 個帳戶` : owed ? owed < 0 ? <Link className="link" href="/accounts">另有要還的 {nt(-owed)}</Link> : `信用卡多繳了 ${nt(owed)}` : "全部資產"}</p>
+  if (!kids.length && !here) return <><Title sub={sub}>錢放在哪裡</Title><Big>NT$0</Big><p className="soft last">只有要還的錢，還沒有資產。</p></>;
+  return <><Title sub={sub} at={title}>{here?.name ?? "錢放在哪裡"}{!now && `，${days[day]}`}</Title><Big>{value === null || value === undefined ? "資料不完整" : nt(value)}</Big>
+    <p>{gaps.length > 0 ? <span className="bad">{now ? "" : "這天"}缺{gaps.slice(0, 2).map((t) => t.name).join("、")}{gaps.length > 2 ? `等 ${gaps.length} 個` : ""}的資料</span> : here ? here.old && now ? <span className="bad">停在 {here.old}</span> : here.est ? "推算值" : here.note ?? `${kids.length} 個帳戶` : owed ? owed < 0 && sub ? `另有要還的 ${nt(-owed)}` : owed < 0 ? <Link className="link" href="/accounts">另有要還的 {nt(-owed)}</Link> : `信用卡多繳了 ${nt(owed)}` : "全部資產"}</p>
     {here && <nav className="crumb" aria-label="放大到哪一層"><button type="button" onClick={() => go([])}>全部</button>{trail.slice(0, -1).map((t, i) => <span key={t.id}><i aria-hidden="true">›</i><button type="button" onClick={() => go(path.slice(0, i + 1))}>{t.name}</button></span>)}<span><i aria-hidden="true">›</i><span aria-current="true">{here.name}</span></span></nav>}
     {main.length > 0 && <div className="map" key={path.join("/")}>{main.map((t, i) => (seen[i] ? t.kids || t.sums || t.href ? <button key={t.id} type="button" className={cls(t)} style={spot(i)} onClick={() => into(t)}>{face(t, i)}</button> : <div key={t.id} className={cls(t)} style={spot(i)}>{face(t, i)}</div> : null))}</div>}
     {still && here.sums?.map((s) => <Sum key={s.from + s.amount} eq={s} />)}
