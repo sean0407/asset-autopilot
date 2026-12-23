@@ -22,23 +22,23 @@ export function boxes(size: number[], ref: number[], ratio: number): Box[] {
   cut(size.map((_, i) => i), { x: 0, y: 0, w: 100, h: 100 }, { w: 100, h: 100 }); return out;
 }
 
-/** cents：原幣的分；twd：折成台幣的分，沒有匯率是 null */
-export interface PayItem { id: string; label: string; date: string; day: number; late: boolean; text: string; cents: number; twd: number | null; currency: string; pay: string | null }
-/** left：各幣別還有多少分。餘額不明或過期的不列 */
-export interface PayFrom { id: string; name: string; left: Record<string, number> }
-export interface Cash { cents: number; items: PayItem[]; accounts: PayFrom[] }
-/** after：每付完一筆之後還有多少 */
-export interface Trial { after: number[]; end: number; lack: { account: string; item: PayItem; cents: number } | null }
-/** 「如果再花一筆」的試算：現在就從指定帳戶扣掉。沒有再花時，結果和 planCash 一樣 */
+/** 累計都由伺服器用十進位算好再轉成分（無條件往下，不夠就一定是負的）。sum：付完這筆後總共還有；rest：扣款帳戶付完後還有，null 是還不能確定 */
+export interface PayItem { id: string; label: string; date: string; day: number; late: boolean; text: string; currency: string; pay: string | null; sum: number; rest: number | null; /** 外幣換算不出來，沒有扣進 sum */ blind?: boolean }
+/** twd：台幣餘額有幾分。餘額不明或過期是 null */
+export interface PayFrom { id: string; name: string; twd: number | null }
+export interface Cash { cents: number; end: number; items: PayItem[]; accounts: PayFrom[] }
+/** over：現在花下去，那個帳戶就不夠；lack：第一筆付不出來的 */
+export interface Trial { after: number[]; end: number; over: { account: string; cents: number } | null; lack: { account: string; item: PayItem; cents: number } | null }
+/** 「如果再花一筆」的試算：現在就從指定帳戶扣掉，其他數字照伺服器的結果 */
 export function trial(c: Cash, spend: number, from: string | null): Trial {
-  const left = new Map<string, number>(); for (const a of c.accounts) for (const [cur, v] of Object.entries(a.left)) left.set(`${a.id}|${cur}`, a.id === from && cur === "TWD" ? v - spend : v);
-  let total = c.cents - spend, lack: Trial["lack"] = null; const after: number[] = [];
-  for (const item of c.items) {
-    total -= item.twd ?? 0; after.push(total);
-    const key = `${item.pay}|${item.currency}`, have = left.get(key); if (!item.pay || have === undefined) continue;
-    const rest = have - item.cents; left.set(key, rest); if (rest < 0 && !lack) lack = { account: item.pay, item, cents: -rest };
-  }
-  return { after, end: total, lack };
+  const have = c.accounts.find((a) => a.id === from)?.twd ?? null, now = have === null ? 0 : have - spend; let lack: Trial["lack"] = null;
+  for (const item of c.items) { if (!item.pay || item.rest === null) continue; const rest = item.pay === from && item.currency === "TWD" ? item.rest - spend : item.rest; if (rest < 0) { lack = { account: item.pay, item, cents: -rest }; break; } }
+  return { after: c.items.map((x) => x.sum - spend), end: c.end - spend, over: spend > 0 && now < 0 ? { account: from!, cents: -now } : null, lack };
 }
 /** 滑桿一格多少：大約分成 200 格的整數 */
 export function stepOf(max: number) { const raw = Math.max(100, max / 200), base = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((k) => k * base).find((s) => s >= raw)!; }
+
+/** 填表時的預覽用整數算，不用浮點數：小數最多 8 位，看不懂回 null */
+export function fixed(s: string): bigint | null { const m = /^(\d{1,18})(?:\.(\d{1,8}))?$/.exec(s.replace(/[,\s]/g, "")); return m ? BigInt(m[1]!) * 10n ** 8n + BigInt((m[2] ?? "").padEnd(8, "0")) : null; }
+/** 16 位小數的整數 → 最多兩位小數的文字 */
+export function plain(v: bigint): string { const c = (v + 5n * 10n ** 13n) / 10n ** 14n, d = String(c % 100n).padStart(2, "0").replace(/0+$/, ""); return `${group(String(c / 100n))}${d && `.${d}`}`; }

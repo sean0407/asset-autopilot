@@ -11,9 +11,14 @@ const groups = [group("房產", [{ id: "home", name: "自住房", v: home, note:
   group("銀行與現金", [{ id: "save", name: "台新 Richart", v: save, note: "自己填的", sums: eq("12/1 的餘額", 420_000, []) }, { id: "pay", name: "國泰世華 薪轉", v: pay, est: true, sums: eq("帳單的餘額", 339_200, [["薪水", "12/19", 58_000], ["房租", "12/20", -18_000], ["提款", "12/21", -45_200]]) }])];
 const gross = add(...groups.map((g) => g.v as number[])), net = add(gross, card), days = Array.from({ length: N + 1 }, (_, i) => (i === N ? "現在" : `${N - i} 天前`)), since = (v: number[]) => v[N]! - v[N - 7]!;
 const market = [["永豐金證券", since(tw)], ["Binance", since(coin)], ["Charles Schwab", since(us)], ["自己的錢包", since(cold)]] as [string, number][], up = market.reduce((s, x) => s + x[1], 0), spent = since(pay) - 58_000 + since(card), reason = (key: "market" | "income" | "spending", name: string, v: number, rows: [string, number][]) => ({ key, name, v, text: nt(v, true), rows: rows.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3).map(([n, x]) => ({ name: n, text: nt(x, true) })), more: Math.max(0, rows.length - 3) });
-const item = (id: string, label: string, date: string, d: number, v: number, to: string | null) => ({ id, label, date, day: d, late: false, text: nt(v), cents: v * 100, twd: v * 100, currency: "TWD", pay: to });
-const items = [item("card", "信用卡帳款", "12/29", 6, 42_180, "pay"), item("rent", "房租", "1/5", 13, 18_000, "pay"), item("tel", "手機費", "1/12", 20, 799, null)], cash = pay[N]! + save[N]!;
+const DUES = [["card", "信用卡帳款", "12/29", 6, 42_180, "pay"], ["rent", "房租", "1/5", 13, 18_000, "pay"], ["tel", "手機費", "1/12", 20, 799, null]] as const, cash = pay[N]! + save[N]!;
+/** 和伺服器一樣逐筆累計；picked 是在介紹頁上選的扣款帳戶 */
+export function demoCash(picked: Record<string, string> = {}): CashView {
+  const left: Record<string, number> = { pay: pay[N]! * 100, save: save[N]! * 100 }; let sum = cash * 100;
+  const items = DUES.map(([id, label, date, d, v, to]) => { const from = picked[id] ?? to; sum -= v * 100; if (from) left[from]! -= v * 100; return { id, label, date, day: d, late: false, text: nt(v), currency: "TWD", pay: from, sum, rest: from ? left[from]! : null }; }), ways = [{ id: "pay", name: "國泰世華 薪轉" }, { id: "save", name: "台新 Richart" }], open = items.filter((x) => !x.pay).length;
+  return { cents: cash * 100, end: sum, left: nt(sum / 100), notes: [], unsure: open ? `有 ${open} 筆還沒選從哪裡扣` : "", items, ways, accounts: [{ ...ways[0]!, twd: pay[N]! * 100 }, { ...ways[1]!, twd: save[N]! * 100 }] };
+}
 export const NET = nt(net[N]!), WEEK = nt(since(net), true);
 export const DEMO: Overview = { days, points: net.map((v, i) => ({ day: days[i]!, v, money: nt(v), diff: nt(net[N]! - v, true), absent: 0, note: "" })), where: { groups: groups.sort((a, b) => b.v[N]! - a.v[N]!), gross, owed: card },
   why: { v: since(net), total: WEEK, incomplete: [], reasons: [reason("market", "行情", up, market), reason("income", "收入", 58_000, [["國泰世華 薪轉", 58_000]]), reason("spending", "花費", spent, [["國泰世華 薪轉", since(pay) - 58_000], ["中國信託信用卡", since(card)]])] },
-  cash: { cents: cash * 100, left: nt(cash - items.reduce((s, x) => s + x.cents / 100, 0)), notes: [], unsure: "有 1 筆還沒選從哪裡扣", items, ways: [{ id: "pay", name: "國泰世華 薪轉" }, { id: "save", name: "台新 Richart" }], accounts: [{ id: "pay", name: "國泰世華 薪轉", left: { TWD: pay[N]! * 100 } }, { id: "save", name: "台新 Richart", left: { TWD: save[N]! * 100 } }] } satisfies CashView };
+  cash: demoCash() };

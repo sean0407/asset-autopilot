@@ -13,7 +13,7 @@ export function Landing() {
     <section className="open"><div><h1>一頁看完所有的錢</h1><p className="say">{SITE.name}把銀行、券商、交易所和錢包放在一起。只能讀取，不需要網銀密碼。</p><div className="acts"><Link className="btn" href={invite ? "/register" : "/how"}>{invite ? "用邀請碼註冊" : "看怎麼運作"}</Link>{invite && <Link className="btn alt" href="/how">看怎麼運作</Link>}</div></div>
       <div><Demo /><p className="sample">示範資料，都可以按。</p></div></section>
 
-    <section className="band split"><div><h2 className="big">你有哪些帳戶？</h2><p className="soft">連接一次，之後自己更新。</p></div><div><Owned /><p className="sample">測試版還沒用真實帳戶測完每一種來源。連不上時，可以先手動填。</p></div></section>
+    <section className="band split"><div><h2 className="big">你有哪些帳戶？</h2><p className="soft">點你有的，看會怎麼更新。</p></div><div><Owned /><p className="sample">測試版還沒用真實帳戶測完每一種來源。連不上時，可以先手動填。</p></div></section>
 
     <section className="band split"><div><h2 className="big">同一筆不會算兩次</h2><p className="soft">銀行會通知你，也會寄帳單給你。系統讀的就是這些。</p><Link className="link" href="/guides/iphone">看 iPhone 的設定步驟</Link></div><Merge /></section>
 

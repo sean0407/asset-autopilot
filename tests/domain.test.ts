@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { D, dec, formatMoney, parseAmount } from "@/lib/domain/money";
 import { matchTransaction, matchTransfer, type Known } from "@/lib/domain/match";
-import { boxes, trial } from "@/lib/chart";
-import { looksLike } from "@/lib/address";
+import { boxes, fixed, plain, trial } from "@/lib/chart";
+import { looksLike, refuse } from "@/lib/address";
 import { classifyAddress } from "@/lib/connectors/wallet";
 import { DEMO } from "@/lib/demo";
 import { explainChange, history, netWorth, planCash, trend, type Account, type Book } from "@/lib/domain/value";
@@ -159,9 +159,12 @@ describe("總覽的四種看法", () => {
   });
   it("再花一筆：不花時和付款規劃一樣，花了就從那個帳戶先扣", () => {
     const book = { ...b(), closed: [] }, net = netWorth(book, now), due = (id: string, dueOn: string, amount: string) => ({ id, label: id, dueOn, amount: dec(amount), currency: "TWD", payAccountId: "a" }), plan = planCash(net, book.rates, [due("x", "2026-12-26", "50000"), due("y", "2027-01-10", "30000")], now);
-    const cents = (v: InstanceType<typeof D>) => v.times(100).toDecimalPlaces(0).toNumber(), cash = { cents: cents(plan.cash), items: plan.rows.map(({ due: q, twd }) => ({ id: q.id, label: q.label, date: "", day: 1, late: false, text: "", cents: cents(q.amount), twd: cents(twd!), currency: "TWD", pay: q.payAccountId })), accounts: [{ id: "a", name: "a", left: { TWD: cents(plan.cash) } }] };
-    const zero = trial(cash, 0, "a"); expect(zero.end).toBe(cents(plan.left)); expect(zero.lack).toBeNull(); expect(plan.shortfalls).toEqual([]);
-    const over = trial(cash, 2_000_000, "a"); expect(over.end).toBe(cents(plan.left) - 2_000_000); expect(over.lack).toMatchObject({ account: "a", cents: 5_000_000 + 3_000_000 + 2_000_000 - cash.cents, item: { id: "y" } });
+    const cents = (v: InstanceType<typeof D>) => v.times(100).toNumber(); let sum = plan.cash;
+    const cash = { cents: cents(plan.cash), end: cents(plan.left), items: plan.rows.map(({ due: q, twd, after }) => ({ id: q.id, label: q.label, date: "", day: 1, late: false, text: "", currency: "TWD", pay: q.payAccountId, sum: cents((sum = sum.minus(twd!))), rest: cents(after!) })), accounts: [{ id: "a", name: "a", twd: cents(plan.cash) }, { id: "z", name: "z", twd: 100_000 }] };
+    const zero = trial(cash, 0, "a"); expect(zero.end).toBe(cents(plan.left)); expect(zero.after.at(-1)).toBe(zero.end); expect(zero.lack ?? zero.over).toBeNull(); expect(plan.shortfalls).toEqual([]);
+    const over = trial(cash, 2_000_000, "a"); expect(over.end).toBe(cents(plan.left) - 2_000_000); expect(over.over).toBeNull(); expect(over.lack).toMatchObject({ account: "a", cents: 5_000_000 + 3_000_000 + 2_000_000 - cash.cents, item: { id: "y" } });
+    // 從不負責付帳單的帳戶花到不夠，也要說出來；沒有帳單時一樣
+    expect(trial(cash, 500_000, "z")).toMatchObject({ over: { account: "z", cents: 400_000 }, lack: null }); expect(trial({ ...cash, items: [] }, 500_000, "z").over).toMatchObject({ cents: 400_000 });
   });
   it("面積圖：面積等於比例、不超出、換日期不跳位", () => {
     const ref = [50, 30, 15, 5], a = boxes(ref, ref, 1.25), c = boxes([10, 30, 15, 5], ref, 1.25); a.forEach((x, i) => { expect(x.w * x.h / 100).toBeCloseTo(ref[i]!, 4); expect(x.x + x.w).toBeLessThanOrEqual(100.0001); expect(x.y + x.h).toBeLessThanOrEqual(100.0001); });
@@ -170,7 +173,12 @@ describe("總覽的四種看法", () => {
   it("介紹頁的示範資料四種看法對得上", () => {
     const last = DEMO.points.at(-1)!; expect(DEMO.where.gross.at(-1)! + DEMO.where.owed.at(-1)!).toBe(last.v); expect(DEMO.why!.reasons.reduce((s, r) => s + r.v, 0)).toBe(DEMO.why!.v); expect(DEMO.why!.v).toBe(last.v! - DEMO.points[23]!.v!);
     for (const g of DEMO.where.groups) g.v.forEach((v, d) => { expect(g.kids!.reduce((s, k) => s + k.v[d]!, 0)).toBe(v); for (const k of g.kids!) if (k.kids) expect(k.kids.reduce((s, x) => s + x.v[d]!, 0)).toBe(k.v[d]); });
-    expect(trial(DEMO.cash, 0, "pay").end).toBe(DEMO.cash.items.reduce((s, x) => s - x.twd!, DEMO.cash.cents));
+    expect(trial(DEMO.cash, 0, "pay").end).toBe(DEMO.cash.cents - 4_218_000 - 1_800_000 - 79_900);
+  });
+  it("助記詞分成幾行、混在地址裡都不送出；持股預覽不用浮點數", () => {
+    const ok = "0x" + "a1".repeat(20), words = "abandon ability able about\nabove absent absorb abstract\nabsurd abuse access accident";
+    expect(refuse(ok + "\n" + ok)).toBeNull(); expect(refuse(words)).toBe("secret"); expect(refuse(`${ok}\n${words}`)).toBe("secret"); expect(refuse(words.replace(/\s/g, "\n"))).toBe("secret"); expect(refuse(`${ok}\nabc`)).toBe("unknown");
+    expect(plain(fixed("1,000")! * fixed("300.5")!)).toBe("300,500"); expect(plain(fixed("0.1")! * fixed("3")!)).toBe("0.3"); for (const x of ["", "1x", "-1", "1e5"]) expect(fixed(x)).toBeNull();
   });
   it("地址提示和伺服器的判斷一致，私鑰與助記詞都認得", () => {
     const map = { evm: "Ethereum 與相容鏈", bitcoin: "Bitcoin", tron: "Tron", solana: "Solana", secret: "secret" } as const;

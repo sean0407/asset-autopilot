@@ -104,10 +104,10 @@ export async function createPushSource(_: State, f: FormData): Promise<State> {
   return { ok: true, message: kind === "email" ? "這是你的專用收信地址，只顯示這一次。" : "這是權杖，只顯示這一次。請現在就貼到手機或電腦的設定裡。", code: kind === "email" ? `bills+${r.token}@${process.env.INBOUND_DOMAIN}` : `Bearer ${r.token}` };
 }
 
-/** 剛設定的那個來源收到資料了嗎 */
-export async function heardFrom(kind: string): Promise<boolean> {
-  const who = await requireOwner(); if (!["ios", "android", "email", "bridge"].includes(kind)) return false;
-  return asUser(who, async (tx) => !!(await tx.query("select last_success_at from app.sources where connector=$1 order by created_at desc limit 1", [kind])).rows[0]?.last_success_at);
+/** 最新的那個來源，在打開設定頁之後收到資料了嗎 */
+export async function heardFrom(kind: string, since: number): Promise<boolean> {
+  const who = await requireOwner(); if (!["ios", "android", "email", "bridge"].includes(kind) || !Number.isFinite(since)) return false;
+  return asUser(who, async (tx) => !!(await tx.query("select last_success_at from app.sources where connector=$1 order by created_at desc limit 1", [kind])).rows.some((r) => +r.last_success_at > since));
 }
 
 // ---------- 帳戶 ----------
